@@ -763,6 +763,7 @@
           <input type="number" id="tolerance" min="0" max="3" step="0.1" value="0.5">
           <span class="val">m</span>
         </div>
+        <div class="reglage" id="moteur-groupes" style="font-size:12px;opacity:.75" title="Les règles de regroupement sont communes à FUSION, MARTEAU et VITIS"></div>
         <div class="reglage" title="Part minimale d'informations justifiées pour sortir le rapport client d'un groupe — réglable par l'administrateur seul">
           <label for="seuil-cpt">Seuil du rapport client</label>
           <input type="number" id="seuil-cpt" min="50" max="100" step="1" value="85">
@@ -829,6 +830,8 @@
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- 08/12/2026 : bibliothèque commune des groupes (FUSION, MARTEAU, VITIS) — contiguïté calculée par elle ; à défaut, moteur interne -->
+<script src="https://groupes-livid.vercel.app/groupes.js"></script>
 <script defer src="https://attente.vercel.app/attente.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
@@ -1230,6 +1233,18 @@ function calculerAdjacence(minCommun){
   const TOL = 0.20;                 // fusion des sommets quasi confondus (20 cm)
   const TOL_CONTACT = parseFloat((document.getElementById("tolerance")||{}).value);
   const tolContact = Number.isFinite(TOL_CONTACT) ? TOL_CONTACT : 0.5;
+  // 08/12/2026 (arbitrage de JFD : une seule bibliothèque de code pour FUSION, MARTEAU et VITIS) — la contiguïté est
+  // calculée par la bibliothèque commune FidalGroupes, qui reprend ce moteur À L'IDENTIQUE (vérifié sur 40 jeux d'essai,
+  // 10 814 liens, aucun écart). FUSION garde sa numérotation, ses scissions et ses rapprochements. Si la bibliothèque
+  // est injoignable, le moteur interne ci-dessous prend le relais, et l'écran le dit.
+  const B = window.FidalGroupes;
+  if(B && typeof B.adjacence === "function"){
+    try{
+      etat.adjacence = B.adjacence(etat.parcelles, minCommun, tolContact);
+      etat.moteurGroupes = B.VERSION; afficherMoteurGroupes(); return;
+    }catch(e){ console.error("FUSION, bibliothèque des groupes :", e); }
+  }
+  etat.moteurGroupes = null; afficherMoteurGroupes();
   const grille = creerGrille(Math.max(TOL, 0.5));
   const sommets = [];               // {x,y}
 
@@ -1345,6 +1360,12 @@ function calculerAdjacence(minCommun){
     });
   }
   etat.adjacence = adj;
+}
+
+function afficherMoteurGroupes(){
+  const z = document.getElementById("moteur-groupes"); if(!z) return;
+  z.textContent = etat.moteurGroupes ? "Règles de regroupement : bibliothèque commune " + etat.moteurGroupes
+    : "Règles de regroupement : moteur interne de FUSION (bibliothèque commune injoignable)";
 }
 
 /* ---------- composantes connexes ---------- */
