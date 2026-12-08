@@ -30,9 +30,11 @@ async function interrogerCarnet(jeton) {
   } catch { return { muet: true }; }
   if (r.status >= 500) return { muet: true };
   const d = await r.json().catch(() => null);
+  // lot 10 de CARNET (08/12/2026) : hors plage, CARNET répond 423 avec l'écran de fermeture ; ce n'est pas une connexion expirée
+  if (r.status === 423) return { ferme: (d && d.ferme) || {}, message: (d && d.erreur) || "L'étude est fermée." };
   if (!r.ok) return { refuse: true };
   if (!d || typeof d !== "object") return { muet: true };
-  return { le: Date.now(), acces: d.acces && typeof d.acces === "object" ? d.acces : {}, provisoire: !!d.provisoire, personne: d.personne || null };
+  return { le: Date.now(), fin: d.plage && d.plage.fin ? Number(d.plage.fin) : 0, acces: d.acces && typeof d.acces === "object" ? d.acces : {}, provisoire: !!d.provisoire, personne: d.personne || null };
 }
 
 // Rend { ok: true, niveau, personne } ou { ok: false, code, message, expire }.
@@ -44,9 +46,10 @@ export async function verifierPersonne(req, outil, niveauMin = 1) {
   if (Number(m[2]) < Date.now()) return refus(401, "Connexion expirée, reconnectez-vous.", true);
 
   let v = memoire.get(jeton);
-  if (!v || Date.now() - v.le > FRAIS_MS) {
+  if (!v || Date.now() - v.le > FRAIS_MS || (v.fin && Date.now() >= v.fin)) {   // lot 10 : à la fin de l'accès, CARNET est réinterrogé aussitôt
     const n = await interrogerCarnet(jeton);
     if (n.refuse) { memoire.delete(jeton); return refus(401, "Connexion expirée, reconnectez-vous.", true); }
+    if (n.ferme) { memoire.delete(jeton); return Object.assign(refus(423, n.message), { ferme: n.ferme }); }   // lot 10 : l'étude est fermée
     if (n.muet) {
       if (!v) return refus(503, "CARNET ne répond pas : votre accès ne peut pas être vérifié pour l'instant. Réessayez dans un moment.");
     } else {
