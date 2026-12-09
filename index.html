@@ -50,6 +50,11 @@
   .persist.alerte{color:var(--orange)}
   .persist:empty{display:none}
   .dossiers{margin-top:10px}
+  .rbe{margin-top:10px;border:1px solid var(--trait);border-radius:3px;padding:6px 9px;font-size:12.5px}
+  .rbe summary{cursor:pointer;font-weight:600}
+  .rbe-aide{margin:6px 0;color:var(--gris,#5A6470)}
+  .rbe table{border-collapse:collapse;width:100%;margin-top:8px}.rbe td,.rbe th{border-bottom:1px solid var(--trait);padding:4px 5px;text-align:left;vertical-align:top}
+  .rbe .n{text-align:right;white-space:nowrap}
   .dossiers h3{display:none}
   .dossiers ul{list-style:none;margin:0;padding:0}
   .dossiers li{margin-top:4px}
@@ -727,6 +732,13 @@
           <ul class="candidats" id="candidats"></ul>
           <div class="cpt-accords cpt-communs" id="accords-communs" hidden></div>
           <details class="dossiers" id="dossiers" hidden></details>
+          <!-- 09/12/2026 (arbitrage JFD) : bénéficiaires effectifs, lus par le relais unique de VITIS -->
+          <details class="rbe" id="rbe-bloc" hidden>
+            <summary>Bénéficiaires effectifs de la société</summary>
+            <p class="rbe-aide"><b>Accès réservé à l’étude</b> (vigilance, lutte contre le blanchiment) : ces données ne vont dans aucun document remis au client et ne se transmettent pas.</p>
+            <button class="btn" id="btn-rbe" type="button">Lire au registre</button>
+            <div id="rbe-res"></div>
+          </details>
         </div>
         <input type="file" id="fichier" accept=".geojson,.json,application/geo+json,application/json" hidden>
         <div class="reprise" id="reprise" hidden tabindex="0" title="Document déjà rédigé sur la société (désignation, origine, note) couvrant plusieurs groupes : FUSION le découpe par numéro de groupe, sinon par parcelles citées, et range chaque section en note de travail du groupe concerné">
@@ -7573,6 +7585,45 @@ document.getElementById("btn-panneau").addEventListener("click", (e) => {
   const m = document.querySelector("main"), replie = m.classList.toggle("replie"), lib = replie ? "Afficher la colonne" : "Réduire la colonne";
   e.currentTarget.title = lib; e.currentTarget.setAttribute("aria-label", lib); e.currentTarget.setAttribute("aria-expanded", String(!replie));
   setTimeout(() => { if(carte) carte.invalidateSize(); }, 50);
+});
+
+/* 09/12/2026 : BÉNÉFICIAIRES EFFECTIFS — relais unique de VITIS (seul outil connecté à l'INPI). Appel depuis cette page avec la
+   connexion CARNET (accesAppel ajoute X-Carnet-Jeton) ; VITIS demande à CARNET si la personne a accès à FUSION. Rien n'est gardé. */
+const RBE_RELAIS = "https://vitis-pi.vercel.app/api/rne?be=";
+function rbeLigne(x){
+  const pc = v => v == null ? "—" : Number(v).toLocaleString("fr-FR") + " %";
+  const dt = d => !d ? "—" : d.length === 7 ? d.slice(5, 7) + "/" + d.slice(0, 4) : d.split("-").reverse().join("/");
+  return "<tr><td><b>" + echap([x.prenoms, x.nom].filter(Boolean).join(" ") || "—") + "</b>" + (x.naissance ? "<br>né(e) en " + echap(x.naissance) : "") + "</td><td>" + (x.modes.length ? x.modes.map(echap).join("<br>") : "non précisé")
+    + '</td><td class="n">' + pc(x.capital_pct) + '</td><td class="n">' + pc(x.votes_pct) + "</td><td>" + echap(x.nationalite || "—") + "</td><td>" + echap(x.pays_residence || "—")
+    + "</td><td>" + (x.representant_legal ? "oui" : "non") + "</td><td>" + dt(x.declare_le) + (x.fin_le ? "<br>fin le " + dt(x.fin_le) : "") + "</td></tr>";
+}
+function rbeMontrer(){
+  const b = document.getElementById("rbe-bloc"); if(!b) return;
+  const siren = etat.dossier && etat.dossier.siren;
+  b.hidden = !siren;
+  if(b.dataset.siren !== String(siren || "")){ b.dataset.siren = siren || ""; document.getElementById("rbe-res").innerHTML = ""; }
+}
+setInterval(rbeMontrer, 1500);
+document.getElementById("btn-rbe").addEventListener("click", async () => {
+  const res = document.getElementById("rbe-res"), btn = document.getElementById("btn-rbe");
+  const siren = etat.dossier && etat.dossier.siren;
+  if(!siren){ res.textContent = "Ouvrez d’abord le dossier d’une société."; return; }
+  btn.disabled = true; res.textContent = "Lecture du registre des bénéficiaires effectifs…";
+  try{
+    const r = await accesAppel(RBE_RELAIS + encodeURIComponent(siren), {headers: {"X-Fidal-Outil": "fusion"}, cache: "no-store"});
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(d.erreur || ("VITIS " + r.status));
+    const actifs = d.beneficiaires.filter(x => x.actif), anciens = d.beneficiaires.filter(x => !x.actif);
+    const tete = "<thead><tr><th>Bénéficiaire</th><th>Mode de contrôle</th><th class='n'>Capital</th><th class='n'>Votes</th><th>Nationalité</th><th>Résidence</th><th>Rep. légal</th><th>Déclaré le</th></tr></thead>";
+    let h = "<p>" + actifs.length + " bénéficiaire(s) effectif(s) actif(s), registre interrogé le " + new Date(d.interroge_le).toLocaleString("fr-FR") + "."
+      + (d.nombre_actifs_annonce != null && d.nombre_actifs_annonce !== actifs.length ? " <b>Le registre en annonce " + d.nombre_actifs_annonce + " : vérifier sur data.inpi.fr.</b>" : "") + "</p>";
+    h += actifs.length ? "<div style='overflow-x:auto'><table>" + tete + "<tbody>" + actifs.map(rbeLigne).join("") + "</tbody></table></div>"
+      : "<p>" + (d.fiches_lues ? "Aucun bénéficiaire effectif actif dans la déclaration." : "Aucune déclaration de bénéficiaires effectifs au registre.") + "</p>";
+    if(anciens.length) h += "<details style='margin-top:6px'><summary>Déclarations antérieures (" + anciens.length + ")</summary><div style='overflow-x:auto'><table>" + tete + "<tbody>" + anciens.map(rbeLigne).join("") + "</tbody></table></div></details>";
+    h += "<p class='rbe-aide'>" + echap(d.source) + ". Déclaration de la société, non contrôlée sur le fond : la confronter aux statuts et au registre des mouvements de titres.</p>";
+    res.innerHTML = h;
+  }catch(err){ res.textContent = "Bénéficiaires effectifs indisponibles : " + (err.message || err); }
+  finally{ btn.disabled = false; }
 });
 </script>
 <!-- bloc à part : le contrôle d'accès tourne même si le code de FUSION s'arrête sur une erreur -->
