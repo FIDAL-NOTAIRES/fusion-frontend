@@ -267,11 +267,64 @@ async function journal(res, corps) {
   return res.status(200).json({ ok: true });
 }
 
+// ---- synthèse d'équipe du jeudi (10/12/2026, arbitrage de JFD du 08/12) ----
+// GET /api/dossier?synthese=1&associe=<initiales ou nom>&cle=<FUSION_CLE_SYNTHESE> : même forme que MARTEAU et VITIS,
+// lue par la tâche planifiée du jeudi (hors connexion CARNET, avec sa clé). Chiffres tirés du résumé que la page garde
+// avec le dossier (etat.synthese) ; personnes tirées de etat.charge (associé, collaborateur, 2e collaborateur, avec courriels).
+const sansAccent = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const plur = (n, s, p) => n + ' ' + (n > 1 ? p : s);
+async function synthese(res, q) {
+  const attendu = String(process.env.FUSION_CLE_SYNTHESE || '');
+  if (attendu.length < 24) return res.status(503).json({ erreur: 'synthèse fermée : FUSION_CLE_SYNTHESE absente sur le projet (24 caractères au moins)' });
+  if (String(q.cle || '') !== attendu) return res.status(403).json({ erreur: 'clé de synthèse refusée' });
+  const associe = String(q.associe || '').trim();
+  if (!associe) return res.status(400).json({ erreur: 'associe requis (initiales ou nom)' });
+  const a = sansAccent(associe);
+  const sql = db();
+  const lignes = await sql`SELECT siren, denomination, etat->'charge' AS charge, etat->'synthese' AS synthese FROM fusion_dossier ORDER BY denomination`;
+  const estAssocie = (p) => p && [p.initiales, p.nom].some((x) => sansAccent(x) === a || (x && sansAccent(x).split(' ').includes(a)));
+  const base = String(process.env.FUSION_URL || 'https://fusion-three-kappa.vercel.app').replace(/\/+$/, '');
+  const parCollab = new Map(); let pAssocie = null, n = 0;
+  for (const d of lignes) {
+    const ch = d.charge && typeof d.charge === 'object' ? d.charge : {};
+    if (!estAssocie(ch.associe)) continue;
+    n++; pAssocie = pAssocie || ch.associe;
+    const s = d.synthese && typeof d.synthese === 'object' ? d.synthese : null;
+    const m = [];
+    if (!s) m.push('dossier à rouvrir pour mettre à jour la synthèse');
+    else {
+      if (s.analyse && s.pc != null) m.push('justificatifs à ' + s.pc + ' %');
+      if (s.grave) m.push(plur(s.grave, 'divergence grave', 'divergences graves'));
+      if (s.pieces_client) m.push(plur(s.pieces_client, 'pièce à obtenir', 'pièces à obtenir'));
+      if (s.accords) m.push(plur(s.accords, 'accord du notaire en attente', 'accords du notaire en attente'));
+    }
+    const ligne = (m.length ? m.join(', ') : 'rien en attente') + (ch.kivia ? ' — Kivia ' + ch.kivia : '');
+    const points = s ? [...(Array.isArray(s.points) ? s.points : []), ...(s.pieces_client ? [plur(s.pieces_client, 'pièce à obtenir', 'pièces à obtenir')] : [])] : [];
+    const collabs = [ch.collaborateur, ch.collaborateur2].filter((c) => c && (c.nom || c.initiales));
+    (collabs.length ? collabs : [null]).forEach((c, rang) => {
+      const cle = c ? (c.id != null ? 'c' + c.id : sansAccent(c.initiales || c.nom)) : '—';
+      if (!parCollab.has(cle)) parCollab.set(cle, { nom: c ? (c.nom || c.initiales) : 'Sans collaborateur désigné', courriel: c && c.courriel ? c.courriel : null, dossiers: [] });
+      parCollab.get(cle).dossiers.push(Object.assign({ reference: ch.kivia || d.siren, denomination: d.denomination || '', ligne: ligne + (rang ? ' — en deuxième collaborateur' : ''),
+        points, lien: base + '/?dossier=' + d.siren }, rang ? { role: 'deuxième collaborateur' } : {}));
+    });
+  }
+  const collaborateurs = [...parCollab.values()].sort((x, y) => x.nom.localeCompare(y.nom, 'fr'));
+  return res.status(200).json({
+    outil: 'FUSION', genere_le: new Date().toISOString(),
+    associe: { cle: associe, nom: pAssocie ? pAssocie.nom || associe : associe, courriel: pAssocie && pAssocie.courriel ? pAssocie.courriel : null },
+    destinataires: [...new Set(collaborateurs.map((c) => c.courriel).filter(Boolean))],
+    sans_courriel: collaborateurs.filter((c) => !c.courriel).map((c) => c.nom),
+    dossiers: n, collaborateurs,
+  });
+}
+
 // ---- entrée ----
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   try {
+    // synthèse du jeudi : lue par la tâche planifiée avec sa clé, AVANT la garde CARNET (comme MARTEAU et VITIS)
+    if (req.method === 'GET' && String((req.query || {}).synthese || '') === '1') return await synthese(res, req.query);
     // lot 5 de CARNET (26/11/2026) : lecture comme écriture d'un dossier demandent une personne connectée ayant FUSION dans CARNET
     const qui = await verifierPersonne(req, 'fusion');
     if (!qui.ok) { if (qui.expire) res.setHeader('X-Acces', 'carnet'); return res.status(qui.code).json({ erreur: qui.message }); }
