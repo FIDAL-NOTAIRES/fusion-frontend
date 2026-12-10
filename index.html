@@ -6986,8 +6986,28 @@ function etatPersistable(){
     charge: etat.charge || null,
     compteur: etat.compteur || {main: {}, levees: {}},
     risques: {parGroupe: (etat.risques && etat.risques.parGroupe) || {}},
-    numerotation_definitive: etat.numerotationFaite ? (etat.numerotationDate || new Date().toISOString()) : null
+    numerotation_definitive: etat.numerotationFaite ? (etat.numerotationDate || new Date().toISOString()) : null,
+    synthese: syntheseEquipe()
   };
+}
+/* 10/12/2026 (arbitrage de JFD du 08/12 : FUSION entre dans le courriel du jeudi, après MARTEAU et VITIS) — résumé calculé
+   par la page et gardé avec le dossier ; le serveur le lit pour la synthèse d'équipe. Rien de sensible : chiffres et libellés génériques. */
+function syntheseEquipe(){
+  try{
+    const c = compteurDossier(), P = piecesAReclamer(), L = P.lignes || [];
+    const ouvertes = L.filter(l => l.etat === "a_reclamer" || l.etat === "demandee");
+    const accords = Object.values((etat.compteur && etat.compteur.accords) || {}).filter(a => a && a.statut === "demande").length;
+    const points = [];
+    if(c.grave) points.push(c.grave + (c.grave > 1 ? " divergences graves" : " divergence grave") + " à lever");
+    if(c.divergence) points.push(c.divergence + (c.divergence > 1 ? " divergences" : " divergence") + " entre les sources");
+    if((P.sansEhf || []).length) points.push("état hypothécaire à requérir (" + P.sansEhf.length + " groupe" + (P.sansEhf.length > 1 ? "s" : "") + ")");
+    const client = ouvertes.filter(l => l.circuit === "client"), collab = ouvertes.filter(l => l.circuit !== "client");
+    if(collab.length) points.push(collab.length + (collab.length > 1 ? " demandes à faire par l'étude" : " demande à faire par l'étude"));
+    if(accords) points.push(accords + (accords > 1 ? " accords du notaire en attente" : " accord du notaire en attente"));
+    return {le: new Date().toISOString(), analyse: !c.nonAnalyse, pc: c.nonAnalyse ? null : c.pc, grave: c.grave || 0, divergences: c.divergences || 0,
+      incomplets: c.incomplets || 0, groupes: etat.groupes.length, non_analyses: c.nonAnalyses || 0, pieces_client: client.length,
+      pieces_demandees: client.filter(l => l.etat === "demandee").length, pieces_etude: collab.length, accords, points};
+  }catch(e){ return null; }
 }
 function groupesPersistables(){
   return etat.groupes.map(g => ({numero: g.num, manuel: Boolean(g.manuel), idus: [...g.membres].map(i => etat.parcelles[i].props.idu).filter(Boolean)}));
@@ -7659,6 +7679,9 @@ function accesCarte(html){ const v = document.getElementById("acces-voile"); v.h
 function accesOuvrir(niveau, personne, repli){
   window.ACCES_FUSION = { verifie: true, niveau, personne: personne || null };
   if(typeof accesMarquerOuvert === "function") accesMarquerOuvert();   // lot 5 : les appels au serveur en attente partent
+  // 10/12/2026 : le lien « Ouvrir le dossier » du courriel du jeudi (?dossier=SIREN) ouvre directement le dossier
+  try{ const sd = new URLSearchParams(location.search).get("dossier");
+    if(/^\d{9}$/.test(sd || "") && !accesOuvrir.fait){ accesOuvrir.fait = true; setTimeout(() => { const z = document.getElementById("societe-saisie"); if(z) z.value = sd; chercherParcelles(sd, null, false); }, 300); } }catch(e){}
   document.getElementById("acces-voile").hidden = true;
   const b = document.getElementById("acces-bandeau"); if(b) b.remove();
   if(repli){ const z = document.createElement("div"); z.id = "acces-bandeau"; z.textContent = "CARNET ne répond pas : accès ouvert sur vos derniers droits connus (valables sept jours)."; document.body.appendChild(z); }
