@@ -109,7 +109,12 @@
   .volet{flex:1;overflow:auto;min-height:0}
   .panneau[data-onglet="societes"]>[data-v]:not([data-v~="societes"]),
   .panneau[data-onglet="dossier"]>[data-v]:not([data-v~="dossier"]),.panneau[data-onglet="groupes"]>[data-v]:not([data-v~="groupes"]),
-  .panneau[data-onglet="pieces"]>[data-v]:not([data-v~="pieces"]),.panneau[data-onglet="documents"]>[data-v]:not([data-v~="documents"]){display:none}
+  .panneau[data-onglet="pieces"]>[data-v]:not([data-v~="pieces"]),.panneau[data-onglet="documents"]>[data-v]:not([data-v~="documents"]),
+  .panneau[data-onglet="parties"]>[data-v]:not([data-v~="parties"]){display:none}
+  /* 11/12/2026 : onglet « Parties à l'acte » (connaissance du client par NOSCO) */
+  .panneau[data-onglet="parties"] .onglets{--oc:#5B3A8C} .onglets button[data-onglet="parties"]{--c:#5B3A8C}
+  .volet.parties{padding:12px 14px} .volet.parties p{margin:8px 0} .volet.parties .liens{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+  .volet.parties a.btn{text-decoration:none;display:inline-block}
   .panneau[data-onglet="groupes"] #liste>.pieces{display:none}
   .panneau[data-onglet="pieces"] #liste>:not(.pieces):not(.acte-maj):not(.vide){display:none}
   .panneau[data-onglet="pieces"] #liste>.acte-maj{margin:10px 14px}
@@ -774,6 +779,7 @@
         <button type="button" role="tab" data-onglet="groupes" aria-selected="false">Groupes<span class="o-n" id="o-groupes"></span></button>
         <button type="button" role="tab" data-onglet="pieces" aria-selected="false">Pièces<span class="o-n" id="o-pieces"></span></button>
         <button type="button" role="tab" data-onglet="documents" aria-selected="false">Documents</button>
+        <button type="button" role="tab" data-onglet="parties" aria-selected="false">Parties à l'acte</button>
       </div>
 
       <div class="volet" data-v="dossier">
@@ -865,6 +871,8 @@
         <button class="btn" id="btn-recalculer" disabled>Recalculer</button>
         <button class="btn" id="btn-export" disabled>Exporter les groupes</button>
       </div>
+
+      <div class="volet parties" id="parties" data-v="parties"></div>
 
       <div class="volet docs" data-v="documents">
         <h4 class="famille">Acte</h4>
@@ -7658,8 +7666,21 @@ initCarte();
 brancher();
 rendre();
 listerDossiers();
+/* 11/12/2026 : onglet « Parties à l'acte » — la connaissance du client se fait dans NOSCO (module commun), ouvert sur la société du dossier */
+function partiesAfficher(){
+  const NOSCO_URL = "https://nosco-wheat.vercel.app/";
+  const z = document.getElementById("parties"); if(!z) return;
+  const D = etat.dossier || {}, siren = String(D.siren || ""), retour = encodeURIComponent(location.origin + location.pathname);
+  const lienPP = NOSCO_URL + "?volet=personne&outil=fusion&retour=" + retour;
+  let h = '<p>La connaissance du client se fait dans NOSCO, module commun aux outils de l’étude : fiche de la société, organigramme, bénéficiaires effectifs, criblage sur le registre national des gels et liste des vérifications à conserver. NOSCO s’ouvre dans un nouvel onglet ; « Retour à l’outil » ramène ici.</p>';
+  if(/^\d{9}$/.test(siren)) h += '<p><b>' + echap(D.denomination || siren) + '</b> — SIREN ' + echap(siren) + '</p><div class="liens"><a class="btn plein" target="_blank" rel="noopener" href="' + NOSCO_URL + '?siren=' + siren + '&outil=fusion&retour=' + retour + '">Ouvrir la connaissance du client (NOSCO)</a><a class="btn" target="_blank" rel="noopener" href="' + lienPP + '">Vérifier une personne physique</a></div>'
+    + '<p class="petit">Les vérifications cochées dans NOSCO y restent enregistrées sous le SIREN. Les bénéficiaires effectifs ne sont jamais conservés par NOSCO.</p>';
+  else h += '<p>Ouvrez d’abord un dossier.</p><div class="liens"><a class="btn" target="_blank" rel="noopener" href="' + lienPP + '">Vérifier une personne physique</a></div>';
+  z.innerHTML = h;
+}
 document.querySelector(".onglets").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-onglet]"); if(!b) return;
+  if(b.dataset.onglet === "parties") partiesAfficher();
   if(ongletPoser(b.dataset.onglet) && b.dataset.onglet === "pieces" && !etat.piecesOuvert){ etat.piecesOuvert = true; rendre(); }
 });
 // colonne de gauche : repli et retour par la languette ; la carte reprend toute la largeur
