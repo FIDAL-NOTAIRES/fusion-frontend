@@ -271,8 +271,24 @@ async function journal(res, corps) {
 // GET /api/dossier?synthese=1&associe=<initiales ou nom>&cle=<FUSION_CLE_SYNTHESE> : même forme que MARTEAU et VITIS,
 // lue par la tâche planifiée du jeudi (hors connexion CARNET, avec sa clé). Chiffres tirés du résumé que la page garde
 // avec le dossier (etat.synthese) ; personnes tirées de etat.charge (associé, collaborateur, 2e collaborateur, avec courriels).
+// 11/12/2026 : complété par l'état de nuit recalculé par le serveur (etatDeNuit ci-dessous).
 const sansAccent = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const plur = (n, s, p) => n + ' ' + (n > 1 ? p : s);
+// 11/12/2026 (arbitrage de JFD du 10/12, voie « allégée » retenue le 11/12) — ce qui ne dépend que de l'état enregistré est
+// RECALCULÉ PAR LE SERVEUR à chaque lecture (donc frais la nuit du jeudi, sans rouvrir le dossier) : pièces demandées encore
+// sans réponse (et depuis quand), accords du notaire en attente. Le pourcentage du compteur et les divergences, qui exigent
+// les lectures faites par la page, restent ceux de la dernière ouverture, avec leur date. Plus de « dossier à rouvrir ».
+const JOUR_MS = 86400000;
+const jourFr = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0'); };
+function etatDeNuit(pieces, compteur, maintenant) {
+  const P = pieces && typeof pieces === 'object' ? Object.values(pieces) : [];
+  const dem = P.filter((e) => e && e.etat === 'demandee');
+  const dates = dem.map((e) => Date.parse(e.le || '')).filter((t) => !isNaN(t));
+  const plusAncienne = dates.length ? Math.floor((maintenant - Math.min(...dates)) / JOUR_MS) : null;
+  const acc = compteur && compteur.accords && typeof compteur.accords === 'object' ? Object.values(compteur.accords) : [];
+  return { demandees: dem.length, plus_ancienne_j: plusAncienne, relancees: dem.filter((e) => (e.relances || 0) > 0).length,
+    accords: acc.filter((x) => x && x.statut === 'demande').length };
+}
 async function synthese(res, q) {
   const attendu = String(process.env.FUSION_CLE_SYNTHESE || '');
   if (attendu.length < 24) return res.status(503).json({ erreur: 'synthèse fermée : FUSION_CLE_SYNTHESE absente sur le projet (24 caractères au moins)' });
@@ -281,7 +297,8 @@ async function synthese(res, q) {
   if (!associe) return res.status(400).json({ erreur: 'associe requis (initiales ou nom)' });
   const a = sansAccent(associe);
   const sql = db();
-  const lignes = await sql`SELECT siren, denomination, etat->'charge' AS charge, etat->'synthese' AS synthese FROM fusion_dossier ORDER BY denomination`;
+  const lignes = await sql`SELECT siren, denomination, etat->'charge' AS charge, etat->'synthese' AS synthese, etat->'pieces' AS pieces, etat->'compteur' AS compteur FROM fusion_dossier ORDER BY denomination`;
+  const maintenant = Date.now();
   const estAssocie = (p) => p && [p.initiales, p.nom].some((x) => sansAccent(x) === a || (x && sansAccent(x).split(' ').includes(a)));
   const base = String(process.env.FUSION_URL || 'https://fusion-three-kappa.vercel.app').replace(/\/+$/, '');
   const parCollab = new Map(); let pAssocie = null, n = 0;
@@ -290,16 +307,23 @@ async function synthese(res, q) {
     if (!estAssocie(ch.associe)) continue;
     n++; pAssocie = pAssocie || ch.associe;
     const s = d.synthese && typeof d.synthese === 'object' ? d.synthese : null;
+    const nuit = etatDeNuit(d.pieces, d.compteur, maintenant);
+    // date du compteur : mentionnée dès que la dernière ouverture n'est pas du jour même
+    const au = s && s.le && maintenant - Date.parse(s.le) > JOUR_MS ? ' (au ' + jourFr(s.le) + ')' : '';
     const m = [];
-    if (!s) m.push('dossier à rouvrir pour mettre à jour la synthèse');
+    if (!s) m.push('compteur non encore calculé');
     else {
-      if (s.analyse && s.pc != null) m.push('justificatifs à ' + s.pc + ' %');
-      if (s.grave) m.push(plur(s.grave, 'divergence grave', 'divergences graves'));
+      if (s.analyse && s.pc != null) m.push('justificatifs à ' + s.pc + ' %' + au);
+      if (s.grave) m.push(plur(s.grave, 'divergence grave', 'divergences graves') + au);
       if (s.pieces_client) m.push(plur(s.pieces_client, 'pièce à obtenir', 'pièces à obtenir'));
-      if (s.accords) m.push(plur(s.accords, 'accord du notaire en attente', 'accords du notaire en attente'));
     }
+    if (nuit.demandees) m.push(plur(nuit.demandees, 'pièce demandée sans réponse', 'pièces demandées sans réponse') + (nuit.plus_ancienne_j != null ? ' (la plus ancienne depuis ' + plur(nuit.plus_ancienne_j, 'jour', 'jours') + ')' : ''));
+    if (nuit.accords) m.push(plur(nuit.accords, 'accord du notaire en attente', 'accords du notaire en attente'));
     const ligne = (m.length ? m.join(', ') : 'rien en attente') + (ch.kivia ? ' — Kivia ' + ch.kivia : '');
-    const points = s ? [...(Array.isArray(s.points) ? s.points : []), ...(s.pieces_client ? [plur(s.pieces_client, 'pièce à obtenir', 'pièces à obtenir')] : [])] : [];
+    const pointsPage = s && Array.isArray(s.points) ? s.points.filter((x) => !/accords? du notaire en attente/.test(String(x))) : [];
+    const points = [...pointsPage, ...(s && s.pieces_client ? [plur(s.pieces_client, 'pièce à obtenir', 'pièces à obtenir')] : []),
+      ...(nuit.demandees ? [plur(nuit.demandees, 'pièce demandée sans réponse', 'pièces demandées sans réponse') + (nuit.relancees ? ', dont ' + nuit.relancees + ' déjà relancée' + (nuit.relancees > 1 ? 's' : '') : '')] : []),
+      ...(nuit.accords ? [plur(nuit.accords, 'accord du notaire en attente', 'accords du notaire en attente')] : [])];
     const collabs = [ch.collaborateur, ch.collaborateur2].filter((c) => c && (c.nom || c.initiales));
     (collabs.length ? collabs : [null]).forEach((c, rang) => {
       const cle = c ? (c.id != null ? 'c' + c.id : sansAccent(c.initiales || c.nom)) : '—';
