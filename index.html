@@ -1809,19 +1809,31 @@ const OAUTH_CLIENT_ID = "82507767087-kr2q7r67r2m4llj6ftldgr4rc2n24gbu.apps.googl
 const OAUTH_SCOPE = "https://www.googleapis.com/auth/drive";   // écriture : créer l'arborescence et déposer sous une racine existante
 const DRIVE_RACINE = "1WlORr95eHC9fVz-Fle4Vrq3QSnCX1anB";        // dossier Drive « FIDAL FUSION » : les dossiers société se créent dessous
 
+// Sous-dossiers par groupe : six de DATA ROOM (état hypothécaire, origine, organisation de l'ensemble,
+// origine antérieure, inscriptions, servitudes) et « Notes de travail », interne.
+// Organisation de la zone ou de l'ensemble immobilier (arbitrages des 25/09 et 11/12/2026) : un code par
+// nature (EDD, RCP, ASL, ZAC, PVAG) ; suffixe M après la date pour un modificatif (EDD, RCP, ASL, ZAC
+// seulement) ; doute origine / modificatif → bac « à qualifier ».
+const DOSSIER_ORGA = "Organisation de la zone ou de l\u2019ensemble immobilier";
 // Quatre sous-dossiers par groupe. Les trois premiers sont la structure DATA ROOM ;
 // « Notes de travail » reste interne au cabinet (documents déjà rédigés repris,
 // pièces à qualifier) et sera exclu de toute extraction vers un tiers.
 const TYPES_PIECE = {
   EHF: {libelle:"État hypothécaire",              code:"051", piece:"EHF", dossier:"État hypothécaire",                cle:"ehf", data_room:true},
   OP:  {libelle:"Titre de propriété (immédiat)",  code:"021", piece:"OP",  dossier:"Origine de propriété",             cle:"op",  data_room:true},
+  EDD: {libelle:"État descriptif de division",    code:null,  piece:"EDD", dossier:DOSSIER_ORGA, cle:"org", data_room:true, orga:true, modifiable:true},
+  RCP: {libelle:"Règlement de copropriété",       code:null,  piece:"RCP", dossier:DOSSIER_ORGA, cle:"org", data_room:true, orga:true, modifiable:true},
+  ASL: {libelle:"Association syndicale (statuts)", code:null, piece:"ASL", dossier:DOSSIER_ORGA, cle:"org", data_room:true, orga:true, modifiable:true},
+  ZAC: {libelle:"Zone d’aménagement concerté (cahier des charges)", code:null, piece:"ZAC", dossier:DOSSIER_ORGA, cle:"org", data_room:true, orga:true, modifiable:true},
+  PVAG:{libelle:"Procès-verbal d’assemblée générale", code:null, piece:"PVAG", dossier:DOSSIER_ORGA, cle:"org", data_room:true, orga:true, modifiable:false},
   OPA: {libelle:"Titre antérieur (trentenaire)",  code:"022", piece:"OPA", dossier:"Origine de propriété antérieure",  cle:"opa", data_room:true},
   HYP: {libelle:"Inscription hypothécaire (bloc 4)", code:null, piece:"HYP", dossier:"Inscriptions hypothécaires",      cle:"hyp", data_room:true},
   SER: {libelle:"Servitude ou charge (bloc 5)",   code:null,  piece:"SER", dossier:"Servitudes et charges",             cle:"ser", data_room:true},
   NDT: {libelle:"Note de travail (déjà rédigé)",  code:"020", piece:"NDT", dossier:"Notes de travail",                 cle:"ndt", data_room:false},
   AQ:  {libelle:"À qualifier",                    code:"020", piece:"AQ",  dossier:"Notes de travail",                 cle:"ndt", data_room:false}
 };
-// Plan de nommage arrêté le 16/09/2026 : sept codes (EHF, OP, OPA, NDT, HYP, SER, AQ). Le code chiffré hérité de
+// Plan de nommage : sept codes au 16/09/2026 (EHF, OP, OPA, NDT, HYP, SER, AQ), douze depuis le 11/12/2026
+// (+ EDD, RCP, ASL, ZAC au 25/09, PVAG au 11/12). Le code chiffré hérité de
 // MARTEAU n'entre plus dans le nom des fichiers (décision du 15/09/2026) : numéro de groupe + type + date.
 const MOIS_PEREMPTION_EHF = 2;   // au-delà, mention orange non bloquante « état hypothécaire datant de plus de deux mois »
 function ehfPerime(dateISO){
@@ -2572,10 +2584,13 @@ function dateAAAAMMJJ(d){
   if(!(d instanceof Date) || isNaN(d)) return "00000000";
   return d.getFullYear() + String(d.getMonth()+1).padStart(2,"0") + String(d.getDate()).padStart(2,"0");
 }
-function composerNomPiece(groupe, type, date, extension){
+function composerNomPiece(groupe, type, date, extension, modificatif){
   const t = TYPES_PIECE[type] || TYPES_PIECE.AQ;
-  return [numeroGroupe4(groupe), t.piece, dateAAAAMMJJ(date)].join("_") + (extension ? "." + extension.toLowerCase() : "");
+  const parts = [numeroGroupe4(groupe), t.piece, dateAAAAMMJJ(date)];
+  if(modificatif && t.modifiable) parts.push("M");   // modificatif : M après la date (sous-dossier Organisation seulement)
+  return parts.join("_") + (extension ? "." + extension.toLowerCase() : "");
 }
+function estModificatif(doc){ return Boolean(doc && doc.lecture && doc.lecture.modificatif && (TYPES_PIECE[doc.type] || {}).modifiable); }
 function nomDossierSociete(denomination, date){
   const d = date instanceof Date ? date : new Date();
   const iso = d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
@@ -2612,7 +2627,7 @@ async function numerotationDefinitive(){
     // les pièces déjà déposées portent l'ancien numéro : on les renomme sur le Drive
     for(const doc of documentsARenommer){
       const nouveau = table.get(doc.groupe);
-      const nom = composerNomPiece(nouveau, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom));
+      const nom = composerNomPiece(nouveau, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc));
       await driveRenommer(doc.drive_id, nom);
       doc.groupe = nouveau; doc.nom = nom;
       await appelDossier({action:"document", siren: etat.dossier.siren, document: doc});
@@ -2682,7 +2697,7 @@ async function creerArborescenceDrive(){
     await Promise.all(Array.from({length: 4}, ouvrier));
     clearTimeout(relais); if(attenteOuverte && window.ATTENTE) window.ATTENTE.terminer();
     afficherPersist("Enregistré " + new Date().toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}), "ok");
-    signaler("Arborescence Drive créée ou complétée : " + total + " groupes, six sous-dossiers chacun (cinq de data room, plus les notes de travail).");
+    signaler("Arborescence Drive créée ou complétée : " + total + " groupes, sept sous-dossiers chacun (six de data room, plus les notes de travail).");
     rendre();
   }catch(e){
     clearTimeout(relais); if(attenteOuverte && window.ATTENTE) window.ATTENTE.echec(e.message);
@@ -2727,10 +2742,47 @@ function datesDans(texte){
   while((m = re2.exec(t))){ const j = m[1] === "1er" ? 1 : +m[1]; const d = new Date(+m[3], MOIS[m[2]]-1, j); if(!isNaN(d)) out.push({d, i: m.index}); }
   return out;
 }
+// Pièces d'organisation : reconnues au TITRE (début du texte) ou au nom du fichier, jamais à une simple
+// mention dans le corps — un titre de vente en copropriété cite toujours le règlement et l'état descriptif.
+const RE_ORGA_MODIF = /modificati(f|ve)|\bmodifie(e|s|es)?\b|modification (du|de l.|des|aux?)|modifiant|avenant|mise en conformite|mise a jour du reglement|refonte|statuts modifies|nouveaux statuts/;
+const RE_ORGA_ORIGINE = /etablissement (du|d.un|de l.)|a etabli|ont etabli|statuts constitutifs|constitution de l.association|creation de la (zone|zac)|acte de depot (du|d.un) (reglement|etat descriptif|cahier)|depot de (reglement|l.etat descriptif|cahier)/;
+function detecterOrganisation(n, t){
+  const t0 = t.slice(0, 1500), tete = t.slice(0, 600);
+  // un état hypothécaire cite volontiers le règlement de copropriété : jamais une pièce d'organisation
+  if(/etat hypothecaire|releve des formalites|publicite fonciere|etat.?reponse|demande de renseignements|fichier immobilier/.test(t0) || /\behf\b|etat.?hyp/.test(n)) return null;
+  const venteEnTete = /\bvente\b|acquisition|promesse|donation|apport|attestation (immobiliere|de propriete)/.test(tete);
+  const s = {PVAG:0, ZAC:0, ASL:0, RCP:0, EDD:0};
+  if(/proces.?verbal (de l.|d.)assemblee|assemblee generale (ordinaire |extraordinaire |speciale )?(annuelle )?(des coproprietaires|du syndicat)/.test(t0)) s.PVAG += 5;
+  if(/pvag|\bpv\b|proces.?verbal|assemblee.?generale|\bago?e?\b/.test(n)) s.PVAG += 2;
+  if(/zone d.amenagement concerte|\bz\.?a\.?c\.?\b|cahier des charges de cession de terrains?|\bccct\b/.test(t0)) s.ZAC += venteEnTete ? 1 : 4;
+  if(/\bzac\b|ccct|cahier.?des.?charges.?de.?cession/.test(n)) s.ZAC += 2;
+  if(/association syndicale|\ba\.?f\.?u\.?l\.?\b|\ba\.?s\.?l\.?\b/.test(t0) && /statuts|association syndicale libre|constitution/.test(t0)) s.ASL += venteEnTete ? 1 : 4;
+  if(/\basl\b|aful|association.?syndicale/.test(n)) s.ASL += 2;
+  if(/reglement de copropriete/.test(t0)) s.RCP += venteEnTete ? 1 : 4;
+  if(/\brcpm?\b|reglement.?de.?copro|\brc\b/.test(n)) s.RCP += 2;
+  if(/etat descriptif de division/.test(t0) && !/reglement de copropriete/.test(t0)) s.EDD += venteEnTete ? 1 : 4;
+  if(/\beddm?\b|etat.?descriptif|division.?en.?volumes/.test(n)) s.EDD += 2;
+  const best = Object.entries(s).sort((a,b) => b[1]-a[1])[0];
+  if(best[1] < 3) return null;
+  const type = best[0];
+  if(type === "PVAG") return {type, confiance: best[1], modificatif: false};
+  const nomModif = /modif|avenant|(^|[_\s-])m([_\s.-]|$)|rcpm|eddm/.test(n);
+  if(RE_ORGA_MODIF.test(t0) || nomModif) return {type, confiance: best[1], modificatif: true};
+  if(RE_ORGA_ORIGINE.test(t0)) return {type, confiance: best[1], modificatif: false};
+  return {type, confiance: best[1], modificatif: null,
+    motif: "Pièce reconnue : " + TYPES_PIECE[type].libelle.toLowerCase() + " — rien ne dit s\u2019il s\u2019agit de l\u2019acte d\u2019origine ou d\u2019un modificatif"};
+}
 function detecterPiece(nomFichier, texte){
   const n = sansAccent(nomFichier).toLowerCase();
   const t = sansAccent(texte || "").toLowerCase();
   const ext = extensionDe(nomFichier);
+  if(!/^(docx?|rtf|odt)$/.test(ext)){
+    const o = detecterOrganisation(n, t);
+    if(o){
+      if(o.modificatif === null) return {type:"AQ", confiance:0, suggestion:{type: o.type, motif: o.motif}};
+      return o;
+    }
+  }
   const score = {EHF:0, OP:0, NDT:0, HYP:0, SER:0};
   // état hypothécaire
   if(/etat hypothecaire|releve des formalites|relevé des formalites|service de la publicite fonciere|publicite fonciere|formalites publiees|fichier immobilier|certificat de depot|copie de fiche|hypotheques|inscription/.test(t)) score.EHF += 3;
@@ -2763,7 +2815,12 @@ function dateProbable(type, texte){
     if(k >= 0){ const proche = ds.filter(x => Math.abs(x.i - k) < 160).sort((a,b) => Math.abs(a.i-k) - Math.abs(b.i-k))[0]; if(proche) return proche.d; }
     return ds.slice().sort((a,b) => b.d - a.d)[0].d;          // sinon la plus récente
   }
-  if(type === "OP" || type === "OPA"){
+  if(type === "PVAG"){
+    const k = t.search(/assemblee generale/);
+    if(k >= 0){ const proche = ds.filter(x => x.i >= k && x.i - k < 260).sort((a,b) => a.i-b.i)[0]; if(proche) return proche.d; }
+    return ds[0].d;
+  }
+  if(type === "OP" || type === "OPA" || (TYPES_PIECE[type] && TYPES_PIECE[type].orga)){
     const k = t.search(/l'an |le present acte|recu le|en date du|a la date du/);
     if(k >= 0){ const proche = ds.filter(x => x.i >= k && x.i - k < 200).sort((a,b) => a.i-b.i)[0]; if(proche) return proche.d; }
     return ds[0].d;                                            // sinon la première du corps
@@ -2780,7 +2837,9 @@ async function analyserFichier(fichier){
   if(type === "OP" && date && (Date.now() - date.getTime()) > ANS_TRENTENAIRE * 365.25 * 86400000) type = "OPA";
   const empreinte = await empreinteSha256(fichier);
   const citees = texte ? referencesCitees(texte) : {references:[], groupes:[]};
-  return {type, confiance: det.confiance, date, date_sure: Boolean(date), couche_texte: couche, pages, empreinte, extension: ext, citees};
+  if(!date && det.suggestion && texte) date = dateProbable(det.suggestion.type, texte);
+  return {type, confiance: det.confiance, date, date_sure: Boolean(date), couche_texte: couche, pages, empreinte, extension: ext, citees,
+    modificatif: det.modificatif === true, suggestion: det.suggestion || null};
 }
 async function empreinteSha256(fichier){
   try{
@@ -2806,7 +2865,7 @@ async function deposerFichiers(g, fichiers){
       dire("Analyse " + k + "/" + liste.length + " : " + f.name);
       const a = await analyserFichier(f);
       const t = TYPES_PIECE[a.type] || TYPES_PIECE.AQ;
-      const nom = composerNomPiece(g.num, a.type, a.date, a.extension);
+      const nom = composerNomPiece(g.num, a.type, a.date, a.extension, a.modificatif);
       dire("Envoi " + k + "/" + liste.length + " : " + nom);
       const parent = g.drive[t.cle];
       const envoye = await driveEnvoyerFichier(f, nom, parent);
@@ -2814,7 +2873,8 @@ async function deposerFichiers(g, fichiers){
         drive_id: envoye.id, drive_parent: parent, groupe: g.num, nom, nom_origine: f.name, type: a.type, code: t.code, piece: t.piece,
         date_doc: dateISOlocale(a.date), date_sure: a.date_sure, empreinte: a.empreinte, taille: f.size, mime: f.type || null,
         couche_texte: a.couche_texte, statut: a.type === "AQ" ? "a_qualifier" : (a.couche_texte === false ? "scan" : "depose"),
-        lecture: {references: a.citees.references, groupes: a.citees.groupes}
+        lecture: Object.assign({references: a.citees.references, groupes: a.citees.groupes},
+          a.modificatif ? {modificatif: true} : {}, a.suggestion ? {suggestion: a.suggestion} : {})
       };
       if(a.type === "NDT"){
         // document déjà rédigé déposé dans le groupe : le texte est conservé tel quel, avec ses signalements isolés
@@ -2843,14 +2903,19 @@ async function deposerFichiers(g, fichiers){
     signaler(e.message, true);
   }
 }
-async function requalifierDocument(doc, nouveauType, nouvelleDate){
+async function requalifierDocument(doc, nouveauType, nouvelleDate, modificatif){
   if(!exigerDrive()) return;
   const g = etat.groupes.find(x => x.num === doc.groupe); if(!g) return;
   try{
     await assurerDriveGroupe(g);
     const t = TYPES_PIECE[nouveauType] || TYPES_PIECE.AQ;
     const date = nouvelleDate ? dateDepuisISO(nouvelleDate) : dateDepuisISO(doc.date_doc);
-    const nom = composerNomPiece(doc.groupe, nouveauType, date, extensionDe(doc.nom));
+    const modif = Boolean(t.modifiable) && (modificatif === undefined ? Boolean(doc.lecture && doc.lecture.modificatif) : Boolean(modificatif));
+    const lect = Object.assign({}, doc.lecture || {});
+    if(modif) lect.modificatif = true; else delete lect.modificatif;
+    if(nouveauType !== "AQ") delete lect.suggestion;
+    doc.lecture = lect;
+    const nom = composerNomPiece(doc.groupe, nouveauType, date, extensionDe(doc.nom), modif);
     const parent = g.drive[t.cle];
     await driveRenommerDeplacer(doc.drive_id, nom, doc.drive_parent, parent);
     Object.assign(doc, {nom, type: nouveauType, code: t.code, piece: t.piece, drive_parent: parent,
@@ -2934,7 +2999,7 @@ async function deplacerDocument(doc, versNum){
   try{
     await assurerDriveGroupe(g);
     const t = TYPES_PIECE[doc.type] || TYPES_PIECE.AQ;
-    const nom = composerNomPiece(versNum, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom));
+    const nom = composerNomPiece(versNum, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc));
     const parent = g.drive[t.cle];
     await driveRenommerDeplacer(doc.drive_id, nom, doc.drive_parent, parent);
     const ancien = doc.groupe;
@@ -2952,7 +3017,7 @@ async function copierDocument(doc, versNum){
   try{
     await assurerDriveGroupe(g);
     const t = TYPES_PIECE[doc.type] || TYPES_PIECE.AQ;
-    const nom = composerNomPiece(versNum, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom));
+    const nom = composerNomPiece(versNum, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc));
     const parent = g.drive[t.cle];
     const c = await driveCopier(doc.drive_id, nom, parent);
     const copie = Object.assign({}, doc, {id: undefined, drive_id: c.id, drive_parent: parent, nom, groupe: versNum, statut: "copie", lecture: doc.lecture});
@@ -3014,6 +3079,7 @@ function rendreDepot(g){
         + '<a class="nom" href="https://drive.google.com/file/d/' + d.drive_id + '/view" target="_blank" rel="noopener" title="Ouvrir dans le Drive">' + echap(d.nom) + '</a>'
         + '<span class="orig" title="Nom d\u2019origine">' + echap(d.nom_origine || "") + '</span>'
         + '<select data-act="type" title="Type de pièce">' + Object.entries(TYPES_PIECE).map(([k,v]) => '<option value="' + k + '"' + (k === d.type ? " selected" : "") + '>' + echap(v.libelle) + '</option>').join("") + '</select>'
+        + (t.modifiable ? '<select data-act="modif" title="Acte d\u2019origine ou modificatif (suffixe M)"><option value="O"' + (estModificatif(d) ? "" : " selected") + '>Acte d\u2019origine</option><option value="M"' + (estModificatif(d) ? " selected" : "") + '>Modificatif (M)</option></select>' : "")
         + '<input type="date" data-act="date" value="' + (d.date_doc || "") + '" title="' + (d.date_sure ? "Date lue dans la pièce" : "Date à confirmer") + '" class="' + (d.date_sure ? "" : "adate") + '">'
         + (d.type === "EHF" ? '<button class="lire" type="button" data-act="lire" title="Lire l\u2019\u00e9tat hypoth\u00e9caire">' + (d.lecture && d.lecture.ehf ? "Relire" : "Lire") + '</button>' : "")
         + (d.lecture && d.lecture.ehf ? '<span class="tag">lu — ' + (d.lecture.ehf.mentions || []).filter(m => m.valide).length + '/' + (d.lecture.ehf.mentions || []).length + ' validées</span>' : "")
@@ -3055,6 +3121,9 @@ function rendreDepot(g){
   }));
   bloc.querySelectorAll('input[data-act="date"]').forEach(inp => inp.addEventListener("change", e => {
     const doc = (etat.documents || []).find(x => x.drive_id === e.target.closest("li").dataset.id); if(doc && e.target.value) requalifierDocument(doc, doc.type, e.target.value);
+  }));
+  bloc.querySelectorAll('select[data-act="modif"]').forEach(sel => sel.addEventListener("change", e => {
+    const doc = (etat.documents || []).find(x => x.drive_id === e.target.closest("li").dataset.id); if(doc) requalifierDocument(doc, doc.type, null, e.target.value === "M");
   }));
   return bloc;
 }
@@ -3847,7 +3916,7 @@ async function mouvementFusion(nums, conserve, drivesAbsorbes){
       await assurerDriveGroupe(g);
       for(const doc of (etat.documents || []).filter(d => absorbes.includes(d.groupe))){
         const t = TYPES_PIECE[doc.type] || TYPES_PIECE.AQ;
-        const nom = composerNomPiece(conserve, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom));
+        const nom = composerNomPiece(conserve, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc));
         const parent = g.drive[t.cle];
         await driveRenommerDeplacer(doc.drive_id, nom, doc.drive_parent, parent);
         pieces.push({avant: doc.nom, apres: nom});
@@ -3979,17 +4048,25 @@ function divergencesParcelles(){
   return out;
 }
 
+// Modificatif déposé sans l'acte d'origine de même nature dans le même groupe : signalé, jamais rangé en silence.
+// L'alerte s'éteint d'elle-même au dépôt de l'acte d'origine.
+function modificatifsOrphelins(){
+  const docs = etat.documents || [];
+  return docs.filter(d => estModificatif(d) && !docs.some(o => o.groupe === d.groupe && o.type === d.type && !estModificatif(o)))
+    .sort((a,b) => a.groupe - b.groupe || a.nom.localeCompare(b.nom));
+}
 function rendreTrancher(liste, rendreSuggestions){
   const aq = (etat.documents || []).filter(d => d.type === "AQ").sort((a,b) => a.groupe - b.groupe || a.nom.localeCompare(b.nom));
+  const orph = modificatifsOrphelins();
   const div = divergencesParcelles();
   const nSugg = etat.suggestions.length;
   const notes = (etat.documents || []).filter(d => d.lecture && d.lecture.reprise && d.lecture.reprise.questions && d.lecture.reprise.questions.length && !d.lecture.reprise.traite).sort((a, b) => a.groupe - b.groupe);
-  const total = nSugg + aq.length + div.length + notes.length;
+  const total = nSugg + aq.length + div.length + orph.length + notes.length;
 
   const det = document.createElement("details");
   det.className = "trancher"; det.open = Boolean(etat.trancherOuvert);
   det.innerHTML = '<summary><span class="n' + (total ? "" : " zero") + '">' + total + '</span>Points à trancher'
-    + '<span class="detail">' + nSugg + ' rapprochement' + (nSugg > 1 ? 's' : '') + ' · ' + aq.length + ' à qualifier · ' + div.length + ' divergence' + (div.length > 1 ? 's' : '') + (notes.length ? ' · ' + notes.length + ' point' + (notes.length > 1 ? 's' : '') + ' repris' : '') + '</span></summary>';
+    + '<span class="detail">' + nSugg + ' rapprochement' + (nSugg > 1 ? 's' : '') + ' · ' + aq.length + ' à qualifier · ' + div.length + ' divergence' + (div.length > 1 ? 's' : '') + (orph.length ? ' · ' + orph.length + ' modificatif' + (orph.length > 1 ? 's' : '') + ' orphelin' + (orph.length > 1 ? 's' : '') : '') + (notes.length ? ' · ' + notes.length + ' point' + (notes.length > 1 ? 's' : '') + ' repris' : '') + '</span></summary>';
   det.addEventListener("toggle", () => { etat.trancherOuvert = det.open; if(det.open) det.querySelectorAll(".aqual .photo").forEach(ph => { const d = (etat.documents || []).find(x => x.drive_id === ph.dataset.id); if(d) vignetteDocument(d, ph); }); });
 
   // 1 — rapprochements proposés
@@ -4010,11 +4087,18 @@ function rendreTrancher(liste, rendreSuggestions){
         + '<div><span class="nom"><a href="https://drive.google.com/file/d/' + d.drive_id + '/view" target="_blank" rel="noopener">' + echap(d.nom) + '</a></span>'
         + '<span class="groupe">groupe ' + numeroGroupe4(d.groupe) + '</span>'
         + '<span class="orig">' + echap(d.nom_origine || "") + (d.couche_texte === false ? ' · scan sans couche de texte' : '') + '</span>'
-        + '<div class="acts"><select data-act="type"><option value="">Type de pièce…</option>' + Object.entries(TYPES_PIECE).filter(([k]) => k !== "AQ").map(([k,v]) => '<option value="' + k + '">' + echap(v.libelle) + '</option>').join("") + '</select>'
+        + (d.lecture && d.lecture.suggestion ? '<span class="orig">' + echap(d.lecture.suggestion.motif || "") + '</span>' : '')
+        + '<div class="acts"><select data-act="type"><option value="">Type de pièce…</option>' + Object.entries(TYPES_PIECE).filter(([k]) => k !== "AQ").map(([k,v]) => '<option value="' + k + '"' + (d.lecture && d.lecture.suggestion && d.lecture.suggestion.type === k ? " selected" : "") + '>' + echap(v.libelle) + '</option>').join("") + '</select>'
+        + '<select data-act="modif" title="Pièce d\u2019organisation : acte d\u2019origine ou modificatif"' + (d.lecture && d.lecture.suggestion && (TYPES_PIECE[d.lecture.suggestion.type] || {}).modifiable ? '' : ' hidden') + '><option value="">Origine ou modificatif…</option><option value="O">Acte d\u2019origine</option><option value="M">Modificatif (M)</option></select>'
         + '<input type="date" data-act="date" value="' + (d.date_doc || "") + '" title="Date de la pièce">'
         + '<button class="btn plein" type="button" data-act="qualifier">Qualifier</button>'
         + '<button class="btn" type="button" data-act="ouvrir-groupe">Voir le groupe</button></div></div>';
       ul.appendChild(li);
+    });
+    ul.addEventListener("change", e => {
+      if(!e.target.matches('select[data-act="type"]')) return;
+      const m = e.target.closest("li").querySelector('select[data-act="modif"]');
+      if(m) m.hidden = !(TYPES_PIECE[e.target.value] || {}).modifiable;
     });
     ul.addEventListener("click", e => {
       const li = e.target.closest("li"); if(!li) return;
@@ -4028,8 +4112,10 @@ function rendreTrancher(liste, rendreSuggestions){
         const date = li.querySelector('[data-act="date"]').value;
         if(!type){ signaler("Choisissez d\'abord le type de la pièce.", true); return; }
         if(!date){ signaler("Renseignez la date de la pièce avant de qualifier.", true); return; }
+        const modif = li.querySelector('[data-act="modif"]').value;
+        if(TYPES_PIECE[type].modifiable && !modif){ signaler("Précisez s\u2019il s\u2019agit de l\u2019acte d\u2019origine ou d\u2019un modificatif.", true); return; }
         btn.disabled = true;
-        requalifierDocument(d, type, date);
+        requalifierDocument(d, type, date, modif === "M");
       }
     });
     det.appendChild(ul);
@@ -4060,7 +4146,28 @@ function rendreTrancher(liste, rendreSuggestions){
     det.appendChild(ul);
   }
 
-  // 4 — points notés dans les documents repris
+  // 4 — modificatifs orphelins
+  const cM = document.createElement("div"); cM.className = "cat-tete"; cM.innerHTML = '<b>' + orph.length + '</b> modificatif' + (orph.length > 1 ? 's' : '') + ' orphelin' + (orph.length > 1 ? 's' : '') + ' — l\u2019acte d\u2019origine n\u2019est pas déposé dans le groupe';
+  det.appendChild(cM);
+  if(!orph.length) det.insertAdjacentHTML("beforeend", '<p class="rien">Aucun modificatif sans son acte d\u2019origine.</p>');
+  else{
+    const ul = document.createElement("ul"); ul.className = "diverg";
+    orph.forEach((d, k) => {
+      const li = document.createElement("li"); li.dataset.k = k;
+      li.innerHTML = '<span class="ref">' + echap((TYPES_PIECE[d.type] || {}).libelle || d.type) + '<span class="groupe">groupe ' + numeroGroupe4(d.groupe) + '</span></span>'
+        + '<span class="acts"><button class="btn" type="button" data-act="voir-groupe">Voir le groupe</button></span>'
+        + '<span class="motif">Modificatif <a href="https://drive.google.com/file/d/' + d.drive_id + '/view" target="_blank" rel="noopener">' + echap(d.nom) + '</a> déposé sans l\u2019acte d\u2019origine : le déposer dans le groupe (ou requalifier la pièce si c\u2019est elle l\u2019acte d\u2019origine).</span>';
+      ul.appendChild(li);
+    });
+    ul.addEventListener("click", e => {
+      const btn = e.target.closest("button[data-act]"); if(!btn) return;
+      const d = orph[Number(btn.closest("li").dataset.k)]; if(!d) return;
+      etat.ouvert = d.groupe; etat.zoomSur = d.groupe; rendre();
+    });
+    det.appendChild(ul);
+  }
+
+  // 5 — points notés dans les documents repris
   const c4 = document.createElement("div"); c4.className = "cat-tete"; c4.innerHTML = '<b>' + notes.length + '</b> point' + (notes.length > 1 ? 's' : '') + ' noté' + (notes.length > 1 ? 's' : '') + ' dans les documents repris';
   det.appendChild(c4);
   if(!notes.length) det.insertAdjacentHTML("beforeend", '<p class="rien">Aucun signalement en attente dans les documents repris.</p>');
