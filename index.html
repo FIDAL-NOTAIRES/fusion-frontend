@@ -509,6 +509,17 @@
   .pieces .tag{grid-area:tag;font-size:11px;color:#7A5A00;justify-self:end}
   .pieces .tag.aq{color:var(--carmin)}
   .pieces .tag.perime{color:#fff;background:var(--orange);border-radius:4px;padding:1px 6px;font-weight:600}
+  .copro-zone .tag{font-size:11px;color:#7A5A00;margin:0 6px}
+  .copro-zone .tag.aq{color:var(--carmin)}
+  .copro-zone .tag.perime{color:#fff;background:var(--orange);border-radius:4px;padding:1px 6px;font-weight:600}
+  .copro-zone .copro-lots{margin:6px 0;font-size:13px}
+  .copro-zone .copro-lots input{font:inherit;padding:3px 6px;border:1px solid #c9d3dc;border-radius:6px}
+  .copro-zone ul.copro-pv{list-style:none;padding:0;margin:4px 0 8px}
+  .copro-zone ul.copro-pv li{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:3px 0;font-size:13px}
+  .copro-zone .copro-titre{margin:10px 0 2px;font-size:13px}
+  .copro-zone tr.copro-modif td{background:#FFF4E0}
+  .copro-zone .rien{font-size:12px;color:#6b7785;margin:2px 0}
+  .copro-zone ul{font-size:13px;margin:2px 0 6px}
   .pieces li{grid-template-areas:"nom type date" "orig tag tag" "ratt ratt ratt" "acts acts acts"}
   .pieces .ratt{grid-area:ratt;font-size:11.5px}
   .pieces .ratt.ok{color:var(--vert)}
@@ -1815,6 +1826,11 @@ const DRIVE_RACINE = "1WlORr95eHC9fVz-Fle4Vrq3QSnCX1anB";        // dossier Driv
 // nature (EDD, RCP, ASL, ZAC, PVAG) ; suffixe M après la date pour un modificatif (EDD, RCP, ASL, ZAC
 // seulement) ; doute origine / modificatif → bac « à qualifier ».
 const DOSSIER_ORGA = "Organisation de la zone ou de l\u2019ensemble immobilier";
+// Septième sous-dossier data room « Urbanisme » (arbitrage du 30/09/2026) : les seules AUTORISATIONS d'urbanisme (permis et
+// modificatifs, déclarations préalables, DAACT, non-contestation de conformité) — ni certificat d'urbanisme ni PLU. Codes repris
+// du plan de nommage de MARTEAU (famille 062) : PC, PCM, PA, PD, DP, DAACT, NCC ; rangement par opération : le numéro
+// d'autorisation, quand il est lu, suit le code dans le nom (12/12/2026).
+const DOSSIER_URBA = "Urbanisme";
 // Quatre sous-dossiers par groupe. Les trois premiers sont la structure DATA ROOM ;
 // « Notes de travail » reste interne au cabinet (documents déjà rédigés repris,
 // pièces à qualifier) et sera exclu de toute extraction vers un tiers.
@@ -1826,6 +1842,13 @@ const TYPES_PIECE = {
   ASL: {libelle:"Association syndicale (statuts)", code:null, piece:"ASL", dossier:DOSSIER_ORGA, cle:"org", data_room:true, orga:true, modifiable:true},
   ZAC: {libelle:"Zone d’aménagement concerté (cahier des charges)", code:null, piece:"ZAC", dossier:DOSSIER_ORGA, cle:"org", data_room:true, orga:true, modifiable:true},
   PVAG:{libelle:"Procès-verbal d’assemblée générale", code:null, piece:"PVAG", dossier:DOSSIER_ORGA, cle:"org", data_room:true, orga:true, modifiable:false},
+  PC:  {libelle:"Permis de construire",           code:null, piece:"PC",    dossier:DOSSIER_URBA, cle:"urba", data_room:true, urba:true},
+  PCM: {libelle:"Permis de construire modificatif", code:null, piece:"PCM", dossier:DOSSIER_URBA, cle:"urba", data_room:true, urba:true},
+  PA:  {libelle:"Permis d’aménager",              code:null, piece:"PA",    dossier:DOSSIER_URBA, cle:"urba", data_room:true, urba:true},
+  PD:  {libelle:"Permis de démolir",              code:null, piece:"PD",    dossier:DOSSIER_URBA, cle:"urba", data_room:true, urba:true},
+  DP:  {libelle:"Déclaration préalable",          code:null, piece:"DP",    dossier:DOSSIER_URBA, cle:"urba", data_room:true, urba:true},
+  DAACT:{libelle:"Déclaration attestant l’achèvement et la conformité (DAACT)", code:null, piece:"DAACT", dossier:DOSSIER_URBA, cle:"urba", data_room:true, urba:true},
+  NCC: {libelle:"Non-contestation de la conformité", code:null, piece:"NCC",  dossier:DOSSIER_URBA, cle:"urba", data_room:true, urba:true},
   OPA: {libelle:"Titre antérieur (trentenaire)",  code:"022", piece:"OPA", dossier:"Origine de propriété antérieure",  cle:"opa", data_room:true},
   HYP: {libelle:"Inscription hypothécaire (bloc 4)", code:null, piece:"HYP", dossier:"Inscriptions hypothécaires",      cle:"hyp", data_room:true},
   SER: {libelle:"Servitude ou charge (bloc 5)",   code:null,  piece:"SER", dossier:"Servitudes et charges",             cle:"ser", data_room:true},
@@ -2584,12 +2607,15 @@ function dateAAAAMMJJ(d){
   if(!(d instanceof Date) || isNaN(d)) return "00000000";
   return d.getFullYear() + String(d.getMonth()+1).padStart(2,"0") + String(d.getDate()).padStart(2,"0");
 }
-function composerNomPiece(groupe, type, date, extension, modificatif){
+function composerNomPiece(groupe, type, date, extension, modificatif, numero){
   const t = TYPES_PIECE[type] || TYPES_PIECE.AQ;
-  const parts = [numeroGroupe4(groupe), t.piece, dateAAAAMMJJ(date)];
+  const parts = [numeroGroupe4(groupe), t.piece];
+  if(t.urba && numero) parts.push(String(numero).toUpperCase().replace(/[^A-Z0-9]+/g, ""));   // rangement par opération
+  parts.push(dateAAAAMMJJ(date));
   if(modificatif && t.modifiable) parts.push("M");   // modificatif : M après la date (sous-dossier Organisation seulement)
   return parts.join("_") + (extension ? "." + extension.toLowerCase() : "");
 }
+function urbaNumero(doc){ return (doc && doc.lecture && doc.lecture.urba_numero) || null; }
 function estModificatif(doc){ return Boolean(doc && doc.lecture && doc.lecture.modificatif && (TYPES_PIECE[doc.type] || {}).modifiable); }
 function nomDossierSociete(denomination, date){
   const d = date instanceof Date ? date : new Date();
@@ -2627,7 +2653,7 @@ async function numerotationDefinitive(){
     // les pièces déjà déposées portent l'ancien numéro : on les renomme sur le Drive
     for(const doc of documentsARenommer){
       const nouveau = table.get(doc.groupe);
-      const nom = composerNomPiece(nouveau, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc));
+      const nom = composerNomPiece(nouveau, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc), urbaNumero(doc));
       await driveRenommer(doc.drive_id, nom);
       doc.groupe = nouveau; doc.nom = nom;
       await appelDossier({action:"document", siren: etat.dossier.siren, document: doc});
@@ -2697,7 +2723,7 @@ async function creerArborescenceDrive(){
     await Promise.all(Array.from({length: 4}, ouvrier));
     clearTimeout(relais); if(attenteOuverte && window.ATTENTE) window.ATTENTE.terminer();
     afficherPersist("Enregistré " + new Date().toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}), "ok");
-    signaler("Arborescence Drive créée ou complétée : " + total + " groupes, sept sous-dossiers chacun (six de data room, plus les notes de travail).");
+    signaler("Arborescence Drive créée ou complétée : " + total + " groupes, huit sous-dossiers chacun (sept de data room, plus les notes de travail).");
     rendre();
   }catch(e){
     clearTimeout(relais); if(attenteOuverte && window.ATTENTE) window.ATTENTE.echec(e.message);
@@ -2772,11 +2798,40 @@ function detecterOrganisation(n, t){
   return {type, confiance: best[1], modificatif: null,
     motif: "Pièce reconnue : " + TYPES_PIECE[type].libelle.toLowerCase() + " — rien ne dit s\u2019il s\u2019agit de l\u2019acte d\u2019origine ou d\u2019un modificatif"};
 }
+// Autorisations d'urbanisme : reconnues au TITRE (début du texte) ou au nom du fichier ; certificats d'urbanisme et PLU écartés.
+const RE_AUTORISATION_NUM = /\b(pc|pa|pd|dp)\s*0?\d{2,3}\s*\d{3}\s*\d{2}\s*[a-z0-9]\s*\d{4}(\s*[mt]\s*\d{1,2})?\b/i;
+function detecterUrbanisme(n, t){
+  const t0 = t.slice(0, 1500), tete = t.slice(0, 600);
+  if(/etat hypothecaire|releve des formalites|publicite fonciere|certificat d.urbanisme|plan local d.urbanisme/.test(tete) || /\behf\b|\bcua?\b|\bcub\b|\bplu\b/.test(n)) return null;
+  if(/\bvente\b|acquisition|promesse|donation|apport|bail\b/.test(tete)) return null;
+  const decision = /arrete|accorde|decide|le maire|au nom de la commune|au nom de l.etat|non.opposition|delivre/.test(t0);
+  const s = {DAACT:0, NCC:0, PCM:0, PC:0, PA:0, PD:0, DP:0};
+  if(/declaration attestant l.achevement et la conformite|\bdaact\b/.test(t0)) s.DAACT += 5;
+  if(/\bdaact\b|achevement/.test(n)) s.DAACT += 2;
+  if(/non.contestation de la conformite|attestation de non.contestation|certificat de conformite/.test(t0)) s.NCC += 5;
+  if(/\bncc\b|non.contestation|conformite/.test(n)) s.NCC += 2;
+  if(/permis de construire modificatif|permis modificatif|modificatif (au|du|d.un) permis de construire|modification d.un permis de construire/.test(t0) && decision) s.PCM += 5;
+  if(/\bpcm\b|permis.?modificatif/.test(n)) s.PCM += 2;
+  if(/permis de construire/.test(t0) && decision) s.PC += 4;
+  if(/\bpc\b|permis.?de.?construire/.test(n)) s.PC += 2;
+  if(/permis d.amenager/.test(t0) && decision) s.PA += 4;
+  if(/\bpa\b|permis.?d.?amenager/.test(n)) s.PA += 2;
+  if(/permis de demolir/.test(t0) && decision) s.PD += 4;
+  if(/\bpd\b|permis.?de.?demolir/.test(n)) s.PD += 2;
+  if(/declaration prealable/.test(t0) && decision) s.DP += 4;
+  if(/\bdp\b|declaration.?prealable/.test(n)) s.DP += 2;
+  const best = Object.entries(s).sort((a,b) => b[1]-a[1])[0];
+  if(best[1] < 3) return null;
+  const m = RE_AUTORISATION_NUM.exec(t.slice(0, 6000)) || RE_AUTORISATION_NUM.exec(n);
+  return {type: best[0], confiance: best[1], urba_numero: m ? m[0].toUpperCase().replace(/[^A-Z0-9]+/g, "") : null};
+}
 function detecterPiece(nomFichier, texte){
   const n = sansAccent(nomFichier).toLowerCase();
   const t = sansAccent(texte || "").toLowerCase();
   const ext = extensionDe(nomFichier);
   if(!/^(docx?|rtf|odt)$/.test(ext)){
+    const u = detecterUrbanisme(n, t);
+    if(u) return u;
     const o = detecterOrganisation(n, t);
     if(o){
       if(o.modificatif === null) return {type:"AQ", confiance:0, suggestion:{type: o.type, motif: o.motif}};
@@ -2815,6 +2870,15 @@ function dateProbable(type, texte){
     if(k >= 0){ const proche = ds.filter(x => Math.abs(x.i - k) < 160).sort((a,b) => Math.abs(a.i-k) - Math.abs(b.i-k))[0]; if(proche) return proche.d; }
     return ds.slice().sort((a,b) => b.d - a.d)[0].d;          // sinon la plus récente
   }
+  if(TYPES_PIECE[type] && TYPES_PIECE[type].urba){
+    // date de la décision (ou de l'achèvement pour une DAACT), jamais celle du dépôt de la demande
+    for(const re of [/fait a [a-z' -]{1,40}[, ]+le/, /delivre le|accorde le|arrete du|decision du/, /achevement des travaux le|achevement le/]){
+      const k = t.search(re);
+      if(k >= 0){ const proche = ds.filter(x => x.i >= k && x.i - k < 120).sort((a,b) => a.i-b.i)[0]; if(proche) return proche.d; }
+    }
+    const horsDepot = ds.filter(x => !/depose|deposee|demande/.test(t.slice(Math.max(0, x.i - 40), x.i)));
+    return (horsDepot.length ? horsDepot : ds)[(horsDepot.length ? horsDepot : ds).length - 1].d;
+  }
   if(type === "PVAG"){
     const k = t.search(/assemblee generale/);
     if(k >= 0){ const proche = ds.filter(x => x.i >= k && x.i - k < 260).sort((a,b) => a.i-b.i)[0]; if(proche) return proche.d; }
@@ -2839,7 +2903,7 @@ async function analyserFichier(fichier){
   const citees = texte ? referencesCitees(texte) : {references:[], groupes:[]};
   if(!date && det.suggestion && texte) date = dateProbable(det.suggestion.type, texte);
   return {type, confiance: det.confiance, date, date_sure: Boolean(date), couche_texte: couche, pages, empreinte, extension: ext, citees,
-    modificatif: det.modificatif === true, suggestion: det.suggestion || null};
+    modificatif: det.modificatif === true, suggestion: det.suggestion || null, urba_numero: det.urba_numero || null};
 }
 async function empreinteSha256(fichier){
   try{
@@ -2865,7 +2929,7 @@ async function deposerFichiers(g, fichiers){
       dire("Analyse " + k + "/" + liste.length + " : " + f.name);
       const a = await analyserFichier(f);
       const t = TYPES_PIECE[a.type] || TYPES_PIECE.AQ;
-      const nom = composerNomPiece(g.num, a.type, a.date, a.extension, a.modificatif);
+      const nom = composerNomPiece(g.num, a.type, a.date, a.extension, a.modificatif, a.urba_numero);
       dire("Envoi " + k + "/" + liste.length + " : " + nom);
       const parent = g.drive[t.cle];
       const envoye = await driveEnvoyerFichier(f, nom, parent);
@@ -2874,7 +2938,7 @@ async function deposerFichiers(g, fichiers){
         date_doc: dateISOlocale(a.date), date_sure: a.date_sure, empreinte: a.empreinte, taille: f.size, mime: f.type || null,
         couche_texte: a.couche_texte, statut: a.type === "AQ" ? "a_qualifier" : (a.couche_texte === false ? "scan" : "depose"),
         lecture: Object.assign({references: a.citees.references, groupes: a.citees.groupes},
-          a.modificatif ? {modificatif: true} : {}, a.suggestion ? {suggestion: a.suggestion} : {})
+          a.modificatif ? {modificatif: true} : {}, a.suggestion ? {suggestion: a.suggestion} : {}, a.urba_numero ? {urba_numero: a.urba_numero} : {})
       };
       if(a.type === "NDT"){
         // document déjà rédigé déposé dans le groupe : le texte est conservé tel quel, avec ses signalements isolés
@@ -2897,6 +2961,9 @@ async function deposerFichiers(g, fichiers){
     dire("");
     afficherPersist("Enregistré " + new Date().toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}), "ok");
     signaler(liste.length + " pièce" + (liste.length > 1 ? "s déposées" : " déposée") + " dans le groupe G" + g.num + ".");
+    // procès-verbaux d'assemblée déposés : COPRO les lit, après confirmation du coût (une fenêtre par procès-verbal)
+    const pvDeposes = (etat.documents || []).filter(d => d.groupe === g.num && d.type === "PVAG" && !(d.lecture && d.lecture.copro) && liste.some(f => f.name === d.nom_origine));
+    for(const d of pvDeposes) await lirePvParCopro(d);
   }catch(e){
     dire("");
     afficherPersist("Dépôt interrompu — " + e.message, "alerte");
@@ -2915,7 +2982,7 @@ async function requalifierDocument(doc, nouveauType, nouvelleDate, modificatif){
     if(modif) lect.modificatif = true; else delete lect.modificatif;
     if(nouveauType !== "AQ") delete lect.suggestion;
     doc.lecture = lect;
-    const nom = composerNomPiece(doc.groupe, nouveauType, date, extensionDe(doc.nom), modif);
+    const nom = composerNomPiece(doc.groupe, nouveauType, date, extensionDe(doc.nom), modif, lect.urba_numero);
     const parent = g.drive[t.cle];
     await driveRenommerDeplacer(doc.drive_id, nom, doc.drive_parent, parent);
     Object.assign(doc, {nom, type: nouveauType, code: t.code, piece: t.piece, drive_parent: parent,
@@ -2999,7 +3066,7 @@ async function deplacerDocument(doc, versNum){
   try{
     await assurerDriveGroupe(g);
     const t = TYPES_PIECE[doc.type] || TYPES_PIECE.AQ;
-    const nom = composerNomPiece(versNum, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc));
+    const nom = composerNomPiece(versNum, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc), urbaNumero(doc));
     const parent = g.drive[t.cle];
     await driveRenommerDeplacer(doc.drive_id, nom, doc.drive_parent, parent);
     const ancien = doc.groupe;
@@ -3017,7 +3084,7 @@ async function copierDocument(doc, versNum){
   try{
     await assurerDriveGroupe(g);
     const t = TYPES_PIECE[doc.type] || TYPES_PIECE.AQ;
-    const nom = composerNomPiece(versNum, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc));
+    const nom = composerNomPiece(versNum, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc), urbaNumero(doc));
     const parent = g.drive[t.cle];
     const c = await driveCopier(doc.drive_id, nom, parent);
     const copie = Object.assign({}, doc, {id: undefined, drive_id: c.id, drive_parent: parent, nom, groupe: versNum, statut: "copie", lecture: doc.lecture});
@@ -3081,6 +3148,8 @@ function rendreDepot(g){
         + '<select data-act="type" title="Type de pièce">' + Object.entries(TYPES_PIECE).map(([k,v]) => '<option value="' + k + '"' + (k === d.type ? " selected" : "") + '>' + echap(v.libelle) + '</option>').join("") + '</select>'
         + (t.modifiable ? '<select data-act="modif" title="Acte d\u2019origine ou modificatif (suffixe M)"><option value="O"' + (estModificatif(d) ? "" : " selected") + '>Acte d\u2019origine</option><option value="M"' + (estModificatif(d) ? " selected" : "") + '>Modificatif (M)</option></select>' : "")
         + '<input type="date" data-act="date" value="' + (d.date_doc || "") + '" title="' + (d.date_sure ? "Date lue dans la pièce" : "Date à confirmer") + '" class="' + (d.date_sure ? "" : "adate") + '">'
+        + (d.type === "PVAG" ? '<button class="lire" type="button" data-act="copro" title="Faire lire le proc\u00e8s-verbal par COPRO">' + (d.lecture && d.lecture.copro ? "Relire (COPRO)" : "Lire (COPRO)") + '</button>' : "")
+        + (d.type === "PVAG" && d.lecture && d.lecture.copro ? '<span class="tag">lu par COPRO — ' + d.lecture.copro.resolutions.length + ' résolutions</span>' : "")
         + (d.type === "EHF" ? '<button class="lire" type="button" data-act="lire" title="Lire l\u2019\u00e9tat hypoth\u00e9caire">' + (d.lecture && d.lecture.ehf ? "Relire" : "Lire") + '</button>' : "")
         + (d.lecture && d.lecture.ehf ? '<span class="tag">lu — ' + (d.lecture.ehf.mentions || []).filter(m => m.valide).length + '/' + (d.lecture.ehf.mentions || []).length + ' validées</span>' : "")
         + (d.statut === "scan" ? '<span class="tag">scan — passe API</span>' : "")
@@ -3122,10 +3191,152 @@ function rendreDepot(g){
   bloc.querySelectorAll('input[data-act="date"]').forEach(inp => inp.addEventListener("change", e => {
     const doc = (etat.documents || []).find(x => x.drive_id === e.target.closest("li").dataset.id); if(doc && e.target.value) requalifierDocument(doc, doc.type, e.target.value);
   }));
+  bloc.querySelectorAll('button[data-act="copro"]').forEach(b => b.addEventListener("click", e => {
+    const doc = (etat.documents || []).find(x => x.drive_id === e.target.closest("li").dataset.id); if(doc) lirePvParCopro(doc);
+  }));
   bloc.querySelectorAll('select[data-act="modif"]').forEach(sel => sel.addEventListener("change", e => {
     const doc = (etat.documents || []).find(x => x.drive_id === e.target.closest("li").dataset.id); if(doc) requalifierDocument(doc, doc.type, null, e.target.value === "M");
   }));
   return bloc;
+}
+
+/* ---------- FUSION fait lire les procès-verbaux d'assemblée par COPRO (lot 2, 12/12/2026) ----------
+   Arbitrage vocal du 12-13/11/2026 : au dépôt d'un procès-verbal (PVAG), FUSION le fait lire par
+   COPRO ; il relève les décisions qui touchent les lots de la société et les travaux votés et non
+   votés ; le tout s'affiche dans la fiche du groupe ; une décision qui modifie les lots va aussi
+   dans les points à trancher. Coût : COPRO garde son contrôle (compte autorisé, vérifié côté
+   serveur) et FUSION affiche le coût estimé avant tout envoi. */
+const COPRO_API = "https://copro-sigma.vercel.app/api/analyse";
+const RE_PV_LOTS = /modificati|etat descriptif|reglement de copropriete|\bdivision|subdivis|reunion d(e|es) lots|partie[s]? commune[s]? .{0,40}(cession|vente|alienation|annexion|acquisition|rattachement)|(cession|vente|alienation|annexion|acquisition|rattachement) .{0,40}partie[s]? commune|changement d.(usage|affectation)|changement de destination|tantiemes|repartition des charges|jouissance privative|droit de (construire|surelever)|surelevation|creation de lots?|suppression de lots?/;
+async function appelCopro(corps){
+  const r = await fetch(COPRO_API, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(Object.assign({jeton: etat.drive.token}, corps))});
+  const j = await r.json().catch(() => ({}));
+  if(!r.ok) throw new Error("COPRO — " + (j.erreur || ("HTTP " + r.status)));
+  return j;
+}
+function coproLotsTexte(g){ return (etat.copro && etat.copro.lots && etat.copro.lots[cleGroupe(g)]) || ""; }
+function coproLots(g){ return coproLotsTexte(g).split(/[\s,;/]+/).map(x => x.replace(/^(lots?|n°|no)$/i, "").replace(/^n°/i, "")).filter(Boolean); }
+function coproPropre(res, mode, nPages){
+  const r = (res && res.resultat) || {};
+  const tab = (v, n) => (Array.isArray(v) ? v : []).slice(0, n);
+  return {lu_le: new Date().toISOString(), modele: res.modele || null, mode, pages: nPages || null,
+    dateAssemblee: r.dateAssemblee || null, nature: r.nature || null, syndic: r.syndic || null,
+    resolutions: tab(r.resolutions, 120).map(x => ({numero: x.numero != null ? String(x.numero) : "", objet: x.objet || "", decision: x.decision || null, majorite: x.majorite || null,
+      travaux: x.travaux || null, lots: tab(x.lots, 40).map(String), source: x.source || null})),
+    procedures: tab(r.procedures, 30), empruntCollectif: r.empruntCollectif || null, impayes: r.impayes || null, budget: r.budget || null,
+    autorisationsLots: tab(r.autorisationsLots, 40), pointsAttention: tab(r.pointsAttention, 20).map(String)};
+}
+async function lirePvParCopro(doc){
+  if(!exigerDrive()) return;
+  const g = etat.groupes.find(x => x.num === doc.groupe);
+  if(extensionDe(doc.nom) !== "pdf"){ signaler("COPRO ne lit que les procès-verbaux en PDF.", true); return; }
+  try{
+    afficherPersist("COPRO : vérification du compte…");
+    const est = await appelCopro({action:"estimer"});
+    if(!est.configure) throw new Error("COPRO n'est pas prêt (" + (est.motif || "configuration") + ")");
+    if(!est.autorise){ afficherPersist(""); signaler("La lecture par COPRO est réservée aux comptes autorisés" + (est.courriel ? " (" + est.courriel + " ne l'est pas)" : "") + ".", true); return; }
+    afficherPersist("COPRO : préparation du procès-verbal…");
+    const blob = await driveTelecharger(doc.drive_id);
+    const t = await textePdfPages(blob);
+    let texte = t.pages.map(p => "[[page " + p.page + "]]\n" + p.texte).join("\n");
+    const pages = [];
+    if(texte.replace(/\[\[page \d+\]\]|\s+/g, "").length < 200){
+      texte = "";
+      const n = Math.min(t.total, est.pagesMaxAnalyse || 6);
+      for(let i = 1; i <= n; i++) pages.push({numero: i, image: await imagePagePdf(blob, i, 1400)});
+    }
+    texte = texte.slice(0, est.signesMax || 120000);
+    const cout = pages.length ? pages.length * (est.coutPageEur || 0.03)
+      : (texte.length / 3.5 / 1e6) * (est.coutEntreeMJ || 3) + (6000 / 1e6) * (est.coutSortieMJ || 15);
+    const lib = "Faire lire le procès-verbal « " + doc.nom + " » par COPRO ?\n\n" + t.total + " page" + (t.total > 1 ? "s" : "")
+      + (pages.length ? " — scan sans texte : seules les " + pages.length + " premières pages seront lues en image" : "") + ".\nCoût estimé : " + cout.toFixed(2).replace(".", ",") + " €.";
+    if(!confirm(lib)){ afficherPersist(""); return; }
+    afficherPersist("COPRO lit le procès-verbal…");
+    const r = await appelCopro({action:"analyser", nature:"pv", texte: texte || undefined, pages: pages.length ? pages : undefined,
+      contexte: {nom: doc.nom, lots: g ? coproLots(g) : []}});
+    doc.lecture = Object.assign({}, doc.lecture, {copro: coproPropre(r, pages.length ? "image" : "texte", t.total)});
+    await appelDossier({action:"document", siren: etat.dossier.siren, document: doc});
+    try{ await appelDossier({action:"journal", siren: etat.dossier.siren, quoi:"pv-lu-copro", detail:{document: doc.drive_id, groupe: doc.groupe, resolutions: doc.lecture.copro.resolutions.length, modele: r.modele || null, usage: r.usage || null}}); }catch(e){ /* journal non bloquant */ }
+    // date de l'assemblée lue par COPRO : elle corrige une date de dépôt incertaine (le nom du fichier suit)
+    const da = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(doc.lecture.copro.dateAssemblee || "");
+    if(da && !doc.date_sure){ await requalifierDocument(doc, "PVAG", da[3] + "-" + da[2] + "-" + da[1]); }
+    afficherPersist("Enregistré " + new Date().toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}), "ok");
+    rendre();
+    signaler("Procès-verbal lu par COPRO : " + doc.lecture.copro.resolutions.length + " résolution" + (doc.lecture.copro.resolutions.length > 1 ? "s" : "") + ".");
+  }catch(e){
+    afficherPersist("Lecture COPRO non aboutie — " + e.message, "alerte");
+    signaler(e.message + (/Failed to fetch|NetworkError|Load failed/i.test(e.message) ? " (COPRO injoignable : vérifier qu'il accepte les appels de FUSION)" : ""), true);
+  }
+}
+// Résolutions d'un procès-verbal, rapportées aux lots de la société dans le groupe.
+function coproResolutions(g){
+  const lots = new Set(coproLots(g).map(x => x.toUpperCase()));
+  const out = [];
+  (etat.documents || []).filter(d => d.groupe === g.num && d.type === "PVAG" && d.lecture && d.lecture.copro).forEach(d => {
+    const c = d.lecture.copro;
+    c.resolutions.forEach(r => {
+      const vises = (r.lots || []).map(x => String(x).toUpperCase());
+      const touche = vises.some(x => lots.has(x));
+      const objet = sansAccent((r.objet || "") + " " + ((r.travaux && r.travaux.objet) || "")).toLowerCase();
+      const modifie = r.decision === "adoptée" && RE_PV_LOTS.test(objet) && (touche || !vises.length || !lots.size);
+      out.push({doc: d, pv: c, r, touche, modifie, id: (c.dateAssemblee || d.date_doc || "") + "|" + r.numero});
+    });
+  });
+  return out;
+}
+function coproDecisionsATrancher(){
+  const out = [];
+  etat.groupes.forEach(g => coproResolutions(g).forEach(x => {
+    if(!x.modifie) return;
+    if(((x.doc.lecture && x.doc.lecture.copro_vues) || []).includes(x.id)) return;
+    out.push(Object.assign({groupe: g.num}, x));
+  }));
+  return out.sort((a, b) => a.groupe - b.groupe);
+}
+function euros(v){ const n = Number(v); return Number.isFinite(n) && n ? n.toLocaleString("fr-FR", {style:"currency", currency:"EUR", maximumFractionDigits:0}) : "—"; }
+function rendreCoproGroupe(g){
+  const zone = document.createElement("div"); zone.className = "origines-zone copro-zone";
+  const pvs = (etat.documents || []).filter(d => d.groupe === g.num && d.type === "PVAG").sort((a, b) => String(b.date_doc || "").localeCompare(String(a.date_doc || "")));
+  if(!pvs.length) return zone;
+  const R = coproResolutions(g);
+  const lus = pvs.filter(d => d.lecture && d.lecture.copro);
+  const ref = x => "rés. " + echap(x.r.numero || "?") + (x.r.source && x.r.source.page ? " (p. " + echap(x.r.source.page) + ")" : "");
+  const date = x => echap(x.pv.dateAssemblee || x.doc.date_doc || "");
+  const votes = R.filter(x => x.r.travaux && x.r.decision === "adoptée"), nonVotes = R.filter(x => x.r.travaux && x.r.decision !== "adoptée");
+  const lotsR = R.filter(x => x.touche || x.modifie);
+  const autor = []; lus.forEach(d => (d.lecture.copro.autorisationsLots || []).forEach(a => { if(!coproLots(g).length || coproLots(g).map(l => l.toUpperCase()).includes(String(a.lot || "").toUpperCase())) autor.push({d, a}); }));
+  let h = '<div class="origines-tete">Copropriété — procès-verbaux d’assemblée (' + lus.length + ' lu' + (lus.length > 1 ? 's' : '') + ' par COPRO sur ' + pvs.length + ')</div>'
+    + '<p class="copro-lots"><label>Lots de la société dans l’immeuble : <input type="text" data-act="copro-lots" value="' + echap(coproLotsTexte(g)) + '" placeholder="ex. 12, 13, 27" size="22"></label>'
+    + (coproLots(g).length ? '' : ' <span class="tag">à renseigner pour retenir les seules décisions qui touchent la société</span>') + '</p>'
+    + '<ul class="copro-pv">' + pvs.map(d => { const c = d.lecture && d.lecture.copro;
+      return '<li data-id="' + d.drive_id + '"><a href="https://drive.google.com/file/d/' + d.drive_id + '/view" target="_blank" rel="noopener">' + echap(d.nom) + '</a> '
+        + (c ? '<span class="tag">AG ' + echap(c.nature || "") + ' du ' + echap(c.dateAssemblee || d.date_doc || "?") + (c.syndic ? ' — syndic ' + echap(c.syndic) : '') + ' — ' + c.resolutions.length + ' résolutions</span>' : '<span class="tag aq">non lu</span>')
+        + ' <button class="btn' + (c ? '' : ' plein') + '" type="button" data-act="copro-lire">' + (c ? 'Relire' : 'Faire lire par COPRO') + '</button></li>'; }).join("") + '</ul>';
+  const table = (titre, lignes, cols) => '<div class="copro-titre"><b>' + titre + '</b> (' + lignes.length + ')</div>' + (lignes.length
+    ? '<table class="origines"><thead><tr>' + cols.map(c => '<th>' + c + '</th>').join("") + '</tr></thead><tbody>' + lignes.join("") + '</tbody></table>' : '<p class="rien">Aucune.</p>');
+  if(lus.length){
+    h += table("Travaux votés", votes.map(x => '<tr><td>' + date(x) + ', ' + ref(x) + '</td><td>' + echap(x.r.travaux.objet || x.r.objet) + '</td><td>' + euros(x.r.travaux.montant) + '</td><td>' + echap(x.r.travaux.financement || "") + '</td><td>'
+      + (x.r.travaux.echeances || []).map(e => echap(e.date || "") + (e.montant ? " : " + euros(e.montant) : e.pourcentage ? " : " + echap(e.pourcentage) + " %" : "")).join("<br>") + '</td></tr>'), ["Assemblée", "Travaux", "Montant", "Financement", "Échéances"]);
+    h += table("Travaux non votés", nonVotes.map(x => '<tr><td>' + date(x) + ', ' + ref(x) + '</td><td>' + echap(x.r.travaux.objet || x.r.objet) + '</td><td>' + euros(x.r.travaux.montant) + '</td><td>' + echap(x.r.decision || "—") + '</td></tr>'), ["Assemblée", "Travaux", "Montant", "Décision"]);
+    h += table("Décisions qui touchent les lots de la société", lotsR.map(x => '<tr' + (x.modifie ? ' class="copro-modif"' : '') + '><td>' + date(x) + ', ' + ref(x) + '</td><td>' + echap(x.r.objet) + (x.modifie ? ' <span class="tag perime">modifie les lots</span>' : '') + '</td><td>' + echap(x.r.decision || "—") + '</td><td>' + echap((x.r.lots || []).join(", ") || "tous") + '</td></tr>')
+      .concat(autor.map(o => '<tr><td>' + echap(o.d.lecture.copro.dateAssemblee || o.d.date_doc || "") + '</td><td>Autorisation de travaux : ' + echap(o.a.objet || "") + '</td><td>adoptée</td><td>' + echap(o.a.lot || "") + '</td></tr>')), ["Assemblée", "Objet", "Décision", "Lots visés"]);
+    const proc = [], pts = [];
+    lus.forEach(d => { (d.lecture.copro.procedures || []).forEach(p => proc.push('<li>' + echap(p.objet || "") + (p.etat ? ' — ' + echap(p.etat) : '') + ' <span class="orig">(AG du ' + echap(d.lecture.copro.dateAssemblee || d.date_doc || "") + ')</span></li>'));
+      (d.lecture.copro.pointsAttention || []).forEach(p => pts.push('<li>' + echap(p) + '</li>')); });
+    if(proc.length) h += '<div class="copro-titre"><b>Procédures</b> (' + proc.length + ')</div><ul>' + proc.join("") + '</ul>';
+    if(pts.length) h += '<div class="copro-titre"><b>Points d’attention relevés par COPRO</b></div><ul>' + pts.join("") + '</ul>';
+  }
+  zone.innerHTML = h;
+  zone.querySelectorAll('[data-act="copro-lire"]').forEach(b => b.addEventListener("click", () => {
+    const d = (etat.documents || []).find(x => x.drive_id === b.closest("li").dataset.id); if(d) lirePvParCopro(d);
+  }));
+  const inp = zone.querySelector('[data-act="copro-lots"]');
+  inp.addEventListener("change", () => {
+    etat.copro = etat.copro || {lots: {}}; etat.copro.lots = etat.copro.lots || {};
+    const v = inp.value.trim(); if(v) etat.copro.lots[cleGroupe(g)] = v; else delete etat.copro.lots[cleGroupe(g)];
+    marquerModifie("copro-lots", {groupe: g.num, lots: v}); rendre();
+  });
+  return zone;
 }
 
 /* ---------- filiation cadastrale (tranché les 14, 15 et 17/09/2026) ----------
@@ -3916,7 +4127,7 @@ async function mouvementFusion(nums, conserve, drivesAbsorbes){
       await assurerDriveGroupe(g);
       for(const doc of (etat.documents || []).filter(d => absorbes.includes(d.groupe))){
         const t = TYPES_PIECE[doc.type] || TYPES_PIECE.AQ;
-        const nom = composerNomPiece(conserve, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc));
+        const nom = composerNomPiece(conserve, doc.type, dateDepuisISO(doc.date_doc), extensionDe(doc.nom), estModificatif(doc), urbaNumero(doc));
         const parent = g.drive[t.cle];
         await driveRenommerDeplacer(doc.drive_id, nom, doc.drive_parent, parent);
         pieces.push({avant: doc.nom, apres: nom});
@@ -4058,15 +4269,16 @@ function modificatifsOrphelins(){
 function rendreTrancher(liste, rendreSuggestions){
   const aq = (etat.documents || []).filter(d => d.type === "AQ").sort((a,b) => a.groupe - b.groupe || a.nom.localeCompare(b.nom));
   const orph = modificatifsOrphelins();
+  const pvLots = coproDecisionsATrancher();
   const div = divergencesParcelles();
   const nSugg = etat.suggestions.length;
   const notes = (etat.documents || []).filter(d => d.lecture && d.lecture.reprise && d.lecture.reprise.questions && d.lecture.reprise.questions.length && !d.lecture.reprise.traite).sort((a, b) => a.groupe - b.groupe);
-  const total = nSugg + aq.length + div.length + orph.length + notes.length;
+  const total = nSugg + aq.length + div.length + orph.length + pvLots.length + notes.length;
 
   const det = document.createElement("details");
   det.className = "trancher"; det.open = Boolean(etat.trancherOuvert);
   det.innerHTML = '<summary><span class="n' + (total ? "" : " zero") + '">' + total + '</span>Points à trancher'
-    + '<span class="detail">' + nSugg + ' rapprochement' + (nSugg > 1 ? 's' : '') + ' · ' + aq.length + ' à qualifier · ' + div.length + ' divergence' + (div.length > 1 ? 's' : '') + (orph.length ? ' · ' + orph.length + ' modificatif' + (orph.length > 1 ? 's' : '') + ' orphelin' + (orph.length > 1 ? 's' : '') : '') + (notes.length ? ' · ' + notes.length + ' point' + (notes.length > 1 ? 's' : '') + ' repris' : '') + '</span></summary>';
+    + '<span class="detail">' + nSugg + ' rapprochement' + (nSugg > 1 ? 's' : '') + ' · ' + aq.length + ' à qualifier · ' + div.length + ' divergence' + (div.length > 1 ? 's' : '') + (orph.length ? ' · ' + orph.length + ' modificatif' + (orph.length > 1 ? 's' : '') + ' orphelin' + (orph.length > 1 ? 's' : '') : '') + (pvLots.length ? ' · ' + pvLots.length + ' décision' + (pvLots.length > 1 ? 's' : '') + ' d\u2019assemblée' : '') + (notes.length ? ' · ' + notes.length + ' point' + (notes.length > 1 ? 's' : '') + ' repris' : '') + '</span></summary>';
   det.addEventListener("toggle", () => { etat.trancherOuvert = det.open; if(det.open) det.querySelectorAll(".aqual .photo").forEach(ph => { const d = (etat.documents || []).find(x => x.drive_id === ph.dataset.id); if(d) vignetteDocument(d, ph); }); });
 
   // 1 — rapprochements proposés
@@ -4167,7 +4379,32 @@ function rendreTrancher(liste, rendreSuggestions){
     det.appendChild(ul);
   }
 
-  // 5 — points notés dans les documents repris
+  // 5 — décisions d'assemblée qui modifient les lots (lues par COPRO)
+  const cP = document.createElement("div"); cP.className = "cat-tete"; cP.innerHTML = '<b>' + pvLots.length + '</b> décision' + (pvLots.length > 1 ? 's' : '') + ' d\u2019assemblée modifiant les lots — lue' + (pvLots.length > 1 ? 's' : '') + ' par COPRO';
+  det.appendChild(cP);
+  if(!pvLots.length) det.insertAdjacentHTML("beforeend", '<p class="rien">Aucune décision d\u2019assemblée modifiant les lots.</p>');
+  else{
+    const ul = document.createElement("ul"); ul.className = "diverg";
+    pvLots.forEach((x, k) => {
+      const li = document.createElement("li"); li.dataset.k = k;
+      li.innerHTML = '<span class="ref">AG du ' + echap(x.pv.dateAssemblee || x.doc.date_doc || "?") + ', rés. ' + echap(x.r.numero || "?") + '<span class="groupe">groupe ' + numeroGroupe4(x.groupe) + '</span></span>'
+        + '<span class="acts"><button class="btn" type="button" data-act="voir-groupe">Voir le groupe</button><button class="btn plein" type="button" data-act="vu" title="Décision examinée : ne plus la signaler">Vu</button></span>'
+        + '<span class="motif">' + echap(x.r.objet) + ((x.r.lots || []).length ? ' — lots ' + echap(x.r.lots.join(", ")) : '') + (x.r.source && x.r.source.extrait ? ' — « ' + echap(x.r.source.extrait) + ' »' + (x.r.source.page ? ' (p. ' + echap(x.r.source.page) + ')' : '') : '') + '</span>';
+      ul.appendChild(li);
+    });
+    ul.addEventListener("click", async e => {
+      const btn = e.target.closest("button[data-act]"); if(!btn) return;
+      const x = pvLots[Number(btn.closest("li").dataset.k)]; if(!x) return;
+      if(btn.dataset.act === "voir-groupe"){ etat.ouvert = x.groupe; etat.zoomSur = x.groupe; rendre(); return; }
+      x.doc.lecture = Object.assign({}, x.doc.lecture, {copro_vues: [...((x.doc.lecture && x.doc.lecture.copro_vues) || []), x.id]});
+      try{ await appelDossier({action:"document", siren: etat.dossier.siren, document: x.doc}); }catch(err){ signaler(err.message, true); }
+      try{ await appelDossier({action:"journal", siren: etat.dossier.siren, quoi:"decision-ag-vue", detail:{document: x.doc.drive_id, groupe: x.groupe, resolution: x.r.numero}}); }catch(err){ /* journal non bloquant */ }
+      rendre();
+    });
+    det.appendChild(ul);
+  }
+
+  // 6 — points notés dans les documents repris
   const c4 = document.createElement("div"); c4.className = "cat-tete"; c4.innerHTML = '<b>' + notes.length + '</b> point' + (notes.length > 1 ? 's' : '') + ' noté' + (notes.length > 1 ? 's' : '') + ' dans les documents repris';
   det.appendChild(c4);
   if(!notes.length) det.insertAdjacentHTML("beforeend", '<p class="rien">Aucun signalement en attente dans les documents repris.</p>');
@@ -7028,6 +7265,7 @@ function rendre(){
         });
         bloc.appendChild(ul);
         bloc.appendChild(rendreOrigines(g));
+        bloc.appendChild(rendreCoproGroupe(g));
         bloc.appendChild(rendreSorties(g));
         bloc.appendChild(rendreDepot(g));
       }
@@ -7102,7 +7340,7 @@ function traiterTexte(texte){
     chargerGeoJSON(objet);
     dessiner.cadre = false;
     etat.dossier = null; etat.persist.actif = false; etat.ignores = new Set(); etat.filiation = {maillons: []}; etat.concordance = []; etat.histo = histoVide();
-    etat.documents = []; etat.driveSociete = null; etat.numerotationFaite = false; etat.spfParIdu = {}; etat.pieces = {}; etat.piecesOpt = {}; etat.charge = null; etat.compteur = {main: {}, levees: {}}; etat.risques = {parGroupe: {}};
+    etat.documents = []; etat.driveSociete = null; etat.numerotationFaite = false; etat.spfParIdu = {}; etat.pieces = {}; etat.piecesOpt = {}; etat.charge = null; etat.compteur = {main: {}, levees: {}}; etat.risques = {parGroupe: {}}; etat.copro = {lots: {}};
     afficherPersist("Jeu local — non enregistré");
     regrouperAutomatiquement();
     rendre();
@@ -7158,6 +7396,7 @@ function etatPersistable(){
     charge: etat.charge || null,
     compteur: etat.compteur || {main: {}, levees: {}},
     risques: {parGroupe: (etat.risques && etat.risques.parGroupe) || {}},
+    copro: {lots: (etat.copro && etat.copro.lots) || {}},
     numerotation_definitive: etat.numerotationFaite ? (etat.numerotationDate || new Date().toISOString()) : null,
     synthese: syntheseEquipe()
   };
@@ -7318,6 +7557,7 @@ function ouvrirDepuisBase(d){
   etat.charge = (e.charge && typeof e.charge === "object") ? e.charge : null;
   etat.compteur = Object.assign({}, (e.compteur && typeof e.compteur === "object") ? e.compteur : {}, {main: (e.compteur && e.compteur.main) || {}, levees: (e.compteur && e.compteur.levees) || {}});
   etat.risques = {parGroupe: (e.risques && e.risques.parGroupe && typeof e.risques.parGroupe === "object") ? e.risques.parGroupe : {}};
+  etat.copro = {lots: (e.copro && e.copro.lots && typeof e.copro.lots === "object") ? e.copro.lots : {}};
   if(e.seuils){
     if(e.seuils.rapprochement_m != null){ document.getElementById("rapproch").value = e.seuils.rapprochement_m; document.getElementById("rapproch-val").textContent = e.seuils.rapprochement_m + " m"; }
     if(e.seuils.voisinage_m != null){ document.getElementById("rayon").value = e.seuils.voisinage_m; document.getElementById("rayon-val").textContent = e.seuils.voisinage_m + " m"; }
@@ -7571,7 +7811,7 @@ async function chercherParcelles(siren, libelle, forcer){
     etat.ouvert = null;                 // vue d'ensemble d'abord : les groupes repliés
     etat.sansGeometrie = sansGeometrie;
     etat.dossier = {siren, denomination: (d1.societe && d1.societe.denomination) || libelle || null, millesime: d1.millesime || null, cree_le: new Date().toISOString()};
-    etat.documents = []; etat.driveSociete = null; etat.numerotationFaite = false; etat.numerotationDate = null; etat.spfParIdu = {}; etat.pieces = {}; etat.piecesOpt = {}; etat.charge = null; etat.compteur = {main: {}, levees: {}}; etat.risques = {parGroupe: {}};
+    etat.documents = []; etat.driveSociete = null; etat.numerotationFaite = false; etat.numerotationDate = null; etat.spfParIdu = {}; etat.pieces = {}; etat.piecesOpt = {}; etat.charge = null; etat.compteur = {main: {}, levees: {}}; etat.risques = {parGroupe: {}}; etat.copro = {lots: {}};
     etat.groupes.forEach(g => { g.drive = {}; });
     rendre();
     fermer();
