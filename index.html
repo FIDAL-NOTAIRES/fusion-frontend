@@ -6714,6 +6714,7 @@ async function envoyerProjetActe(dest, donnees){
   dest = dest || "client";
   const adresse = (piecesContacts()[dest] || "").trim();
   if(dest === "libre" && !adresse){ signaler("Saisissez d'abord l'adresse du destinataire libre (rubrique Pièces).", true); return; }
+  const kyc = await acteKycPorte(dest); if(!kyc) return;   // 13/12/2026 : porte « Connaissance du client »
   if(!(await signatureAssurer())) return;
   const a = donnees || acteDonnees(), soc = etat.dossier ? etat.dossier.denomination || etat.dossier.siren : "";
   let r = await sortirActe(a, {retour: true});
@@ -6734,14 +6735,69 @@ async function envoyerProjetActe(dest, donnees){
   const objet = soc + " — projet d'acte de dépôt de pièces consécutif à la fusion (version au " + new Date().toLocaleDateString("fr-FR") + ")";
   piecesBrouillon(adresse, ccCollabs(), objet, html, "FUSION - " + soc + " - projet d'acte " + dest,
     [{nom: r.nom, type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", b64: await blobBase64(r.blob)}]);
-  piecesOptMaj({acte: Object.assign({}, acteDonnees(), {envoi: {le: new Date().toISOString(), dest, adresse}})}, "acte-envoi-prepare", {dest, poids: r.blob.size, annexes: r.annexes});
+  piecesOptMaj({acte: Object.assign({}, acteDonnees(), {envoi: {le: new Date().toISOString(), dest, adresse, kyc}})}, "acte-envoi-prepare", {dest, poids: r.blob.size, annexes: r.annexes, connaissance_client: kyc});
   signaler("Projet d'acte prêt à partir " + PIECES_DEST_NOM[dest] + " : ouvrez le brouillon téléchargé d'un double clic, l'acte y est joint (" + (r.blob.size / 1048576).toFixed(1).replace(".", ",") + " Mo). Relisez, puis envoyez.");
   rendre();
 }
 function acteEnvoiRappel(){
   const el = document.getElementById("acte-envoi-rappel"); if(!el) return;
-  const e = ((etat.piecesOpt || {}).acte || {}).envoi;
-  el.textContent = e && e.le ? "Dernier brouillon préparé " + (PIECES_DEST_NOM[e.dest] || "") + " le " + new Date(e.le).toLocaleDateString("fr-FR") + " à " + new Date(e.le).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"}) + "." : "L'acte est produit puis joint à un brouillon Outlook signé, collaborateur en copie. Rien ne part sans vous.";
+  const e = ((etat.piecesOpt || {}).acte || {}).envoi, k = e && e.kyc;
+  el.textContent = e && e.le ? "Dernier brouillon préparé " + (PIECES_DEST_NOM[e.dest] || "") + " le " + new Date(e.le).toLocaleDateString("fr-FR") + " à " + new Date(e.le).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"}) + "."
+      + (k && k.voyant !== "vert" && k.motif ? " Connaissance du client non terminée : envoyé par " + (k.par || "le notaire") + ", motif : « " + k.motif + " »." : "")
+    : "L'acte est produit puis joint à un brouillon Outlook signé, collaborateur en copie. Rien ne part sans vous.";
+}
+/* 13/12/2026 (arbitrage de JFD, PC, 1 h 16) — PORTE « CONNAISSANCE DU CLIENT » sur l'envoi du projet d'acte, seule sortie de FUSION
+   qui engage l'étude (notes et documents de travail non concernés). Le voyant NOSCO est RELU au moment de l'envoi : vert → l'envoi
+   se fait comme avant ; sinon un encadré rappelle ce qui manque, et seul le NOTAIRE DU DOSSIER (associé en charge, reconnu par sa
+   connexion CARNET) peut envoyer quand même, avec un MOTIF OBLIGATOIRE, gardé dans le dossier (acte.envoi.kyc) et au journal.
+   État illisible ou non lu = non vérifié, comme dans VITIS. Rend {voyant, motif?, par?, le} ou null (envoi abandonné). */
+function acteKycEstNotaire(){
+  const moi = (window.ACCES_FUSION || {}).personne, a = (etat.charge || {}).associe;
+  if(!moi || !a) return false;
+  return (a.id != null && moi.id != null && String(a.id) === String(moi.id)) || (!!a.initiales && String(moi.initiales || "").toUpperCase() === String(a.initiales).toUpperCase());
+}
+async function acteKycPorte(dest){
+  signaler("Lecture de l’état de la connaissance du client dans NOSCO…");
+  const d = partiesSiren() ? await partiesEtatCharger(true) : null, e = d && d.etat;
+  const le = new Date().toISOString();
+  if(e && e.voyant === "vert") return {voyant: "vert", le};
+  const voyant = e ? e.voyant : "illisible", notaire = acteKycEstNotaire(), a = (etat.charge || {}).associe;
+  const texte = !partiesSiren() ? "le SIREN de la société n’est pas connu : NOSCO ne peut pas être lu"
+    : e ? e.motif + " (" + e.faites + " vérification" + (e.faites > 1 ? "s" : "") + " faite" + (e.faites > 1 ? "s" : "") + " sur " + e.total + ")"
+    : "l’état des vérifications est illisible pour l’instant" + (NOSCO_ETAT.erreur ? " (" + NOSCO_ETAT.erreur + ")" : "");
+  const manquent = e ? e.personnes.map((g) => ({qui: g.qui, pieces: g.pieces.filter((p) => p.statut !== "verifiee" && p.statut !== "sans_objet")})).filter((g) => g.pieces.length) : [];
+  const v = NOSCO_VOYANTS[voyant] || ["#8A8F98", "état illisible"];
+  return new Promise((fin) => {
+    const voile = document.createElement("div");
+    voile.style.cssText = "position:fixed;inset:0;background:rgba(15,34,56,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
+    voile.innerHTML = '<div role="dialog" aria-modal="true" aria-labelledby="kyc-titre" style="background:#fff;border-radius:14px;max-width:620px;width:100%;max-height:88vh;overflow:auto;padding:22px 24px;box-shadow:0 12px 40px rgba(0,0,0,.25);font-size:14px;color:#0F2238">'
+      + '<h3 id="kyc-titre" style="margin:0 0 10px;display:flex;align-items:center;gap:10px"><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:' + v[0] + '"></span>Connaissance du client</h3>'
+      + '<p style="margin:0 0 8px">' + echap(texte.charAt(0).toUpperCase() + texte.slice(1)) + (/[.!?)]$/.test(texte) ? "" : ".") + '</p>'
+      + '<p style="margin:0 0 8px">Le projet d’acte attend que les vérifications soient faites dans l’onglet « Parties à l’acte ». Le notaire du dossier peut l’envoyer quand même, avec son motif.</p>'
+      + (manquent.length ? '<details style="margin:0 0 10px"><summary style="cursor:pointer;font-weight:600">Ce qui manque (' + manquent.length + ' personne' + (manquent.length > 1 ? "s" : "") + ')</summary>'
+          + manquent.map((g) => '<div style="margin:8px 0 0"><b>' + echap(g.qui) + '</b><ul style="margin:2px 0 0 18px">' + g.pieces.map((p) => '<li>' + echap(p.libelle) + ' — ' + (NOSCO_STATUTS[p.statut] || echap(p.statut)) + '</li>').join("") + '</ul></div>').join("") + '</details>' : '')
+      + (notaire ? '<label style="display:block;font-weight:600;margin:10px 0 4px" for="kyc-motif">Motif de l’envoi malgré tout (obligatoire, gardé au dossier et au journal)</label><textarea id="kyc-motif" rows="3" style="width:100%;box-sizing:border-box;border:1px solid #D5DAE0;border-radius:8px;padding:8px;font:inherit"></textarea>'
+          : '<p style="margin:10px 0 0;color:#B8650F;font-weight:600">Seul le notaire du dossier' + (a ? ' (' + echap(chargeLibelle(a)) + ')' : '') + ', connecté sous son nom, peut envoyer le projet malgré tout.</p>')
+      + '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px">'
+      + '<button type="button" class="btn" data-k="nosco">Ouvrir « Parties à l’acte »</button>'
+      + '<button type="button" class="btn" data-k="non">Annuler</button>'
+      + (notaire ? '<button type="button" class="btn plein" data-k="oui" disabled>Envoyer quand même</button>' : '')
+      + '</div></div>';
+    document.body.appendChild(voile);
+    const ferme = (r) => { voile.remove(); document.removeEventListener("keydown", echap_); fin(r); };
+    const echap_ = (ev) => { if(ev.key === "Escape") ferme(null); };
+    document.addEventListener("keydown", echap_);
+    const m = voile.querySelector("#kyc-motif"), ok = voile.querySelector('[data-k="oui"]');
+    if(m){ m.addEventListener("input", () => { ok.disabled = m.value.trim().length < 5; }); setTimeout(() => m.focus(), 30); }
+    voile.querySelector('[data-k="non"]').addEventListener("click", () => ferme(null));
+    voile.querySelector('[data-k="nosco"]').addEventListener("click", () => { ferme(null); const o = document.querySelector('.onglets button[data-onglet="parties"]'); if(o) o.click(); });
+    if(ok) ok.addEventListener("click", () => {
+      const motif = m.value.trim(); if(motif.length < 5) return;
+      const moi = (window.ACCES_FUSION || {}).personne || {};
+      ferme({voyant, motif, par: moi.initiales || chargeLibelle(a) || "", le, etat_lu: texte.slice(0, 300)});
+    });
+    { const x = document.querySelector(".message"); if(x) x.remove(); }
+  });
 }
 const ACTE_RGPD = [
   "L'Office notarial traite des données personnelles concernant les personnes mentionnées aux présentes, pour l'accomplissement des activités notariales, notamment de formalités d'actes.",
